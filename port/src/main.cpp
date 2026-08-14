@@ -146,8 +146,6 @@ static bool load_pak(const char *path, Pak &out) {
         for (int i = 0; i < 16; i++) nd.world.m[i] = c.read<float>();
     }
 
-    out.level_min_x = c.read<float>();
-    out.level_max_x = c.read<float>();
     out.player_start = {c.read<float>(), c.read<float>(), c.read<float>()};
     out.camera_offset = {c.read<float>(), c.read<float>(), c.read<float>()};
     for (int i = 0; i < 16; i++) out.camera_world.m[i] = c.read<float>();
@@ -167,6 +165,8 @@ static bool load_pak(const char *path, Pak &out) {
     out.spawn.min_x = c.read<float>();
     out.spawn.max_x = c.read<float>();
     out.spawn.z_plane = c.read<float>();
+    out.level_min_x = c.read<float>();
+    out.level_max_x = c.read<float>();
     out.exit_pos = {c.read<float>(), c.read<float>(), c.read<float>()};
     out.next_scene = c.read_name();
     out.tuning.spot_distance = c.read<float>();
@@ -276,10 +276,13 @@ void main() {
     base *= u_color;
     if (base.a < 0.02) discard;
     if (u_has_lightmap != 0) {
-        // the lightmap channel is stored with the opposite V orientation to the
-        // base textures, so flip it back before sampling
+        // Lightmapped/Unlit: mainTex * lightmap, no dynamic lighting.
+        // The lightmap UV channel has the opposite V orientation to the
+        // base UVs - verified against reference footage, since the wrong
+        // orientation samples flat regions of the chart atlas and looks
+        // uniformly lit.
         vec3 lm = texture(u_lightmap, vec2(v_uv1.x, 1.0 - v_uv1.y)).rgb;
-        frag = vec4(base.rgb * lm * 2.0, base.a);
+        frag = vec4(base.rgb * lm, base.a);
     } else {
         float lambert = 0.55 + 0.45 * clamp(dot(normalize(v_normal),
                                                 normalize(vec3(0.4, 1.0, 0.35))), 0.0, 1.0);
