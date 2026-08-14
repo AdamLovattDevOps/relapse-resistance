@@ -367,7 +367,7 @@ def main(assets_dir, meshes_dir, level, out_path):
     # IntroCinematic: bake the camera fly-through to a fixed-rate table so the
     # runtime needs no curve evaluator. The clip animates three transforms -
     # position, look-at target and up reference.
-    cine_rate, cine_samples = 30, []
+    cine_rate, cine_samples = 60, []
     door_name, door_angle, door_delay, door_damping = "", 70.0, 10.0, 4.0
     cine = None
     for b in mb.get(level, {}).get("behaviours", []):

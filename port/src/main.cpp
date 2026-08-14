@@ -307,13 +307,14 @@ uniform vec3 u_light_color[4];
 uniform float u_light_range[4];
 uniform float u_exposure;
 uniform int u_fullbright;
+uniform vec3 u_emission;
 out vec4 frag;
 void main() {
     vec4 base = u_has_tex != 0 ? texture(u_tex, v_uv) : vec4(0.8, 0.8, 0.8, 1.0);
     base *= u_color;
     if (base.a < 0.02) discard;
     if (u_fullbright != 0) {
-        frag = vec4(base.rgb * u_exposure, base.a);
+        frag = vec4(base.rgb * u_exposure + u_emission, base.a);
     } else if (u_has_lightmap != 0) {
         // Lightmapped/Unlit: mainTex * lightmap, no dynamic lighting.
         // The lightmap UV channel has the opposite V orientation to the
@@ -321,7 +322,7 @@ void main() {
         // orientation samples flat regions of the chart atlas and looks
         // uniformly lit.
         vec3 lm = texture(u_lightmap, vec2(v_uv1.x, 1.0 - v_uv1.y)).rgb;
-        frag = vec4(base.rgb * lm * u_exposure, base.a);
+        frag = vec4(base.rgb * lm * u_exposure + u_emission, base.a);
     } else {
         // Normal-Diffuse / Normal-VertexLit: RenderSettings ambient plus the
         // scene's own lights, rather than an invented hemispheric term.
@@ -342,7 +343,7 @@ void main() {
             }
             lit += u_light_color[i] * max(dot(n, L), 0.0) * atten;
         }
-        frag = vec4(base.rgb * lit * u_exposure, base.a);
+        frag = vec4(base.rgb * lit * u_exposure + u_emission, base.a);
     }
 }
 )";
@@ -567,6 +568,15 @@ int main(int argc, char **argv) {
     float waypoint_speed = 2.0f;
     float door_angle = 270.0f;      // IntroCinematic resets the door to 270 deg
     bool pad_skip_prev = false;
+    // RoomZeroAnimator: the cell's light flickers and the TV screen pulses
+    struct RoomZero {
+        int room = -1, lights = -1, tv = -1;
+        float wait_timer = 0.0f, wait_duration = 4.5f;   // firstFlickerTime
+        float flicker_timer = 0.0f;
+        int flickers_remaining = 0;
+        float skin = 1.0f, light_glow = 1.0f, tv_glow = 0.35f;
+        bool active = false;
+    } room_zero;
     int door_node = -1;
     Mat4 door_base = mat_identity();
 
@@ -607,9 +617,17 @@ int main(int argc, char **argv) {
                 door_base = pak.nodes[i].world;
                 break;
             }
+        room_zero = RoomZero{};
+        for (size_t i = 0; i < pak.nodes.size(); i++) {
+            const std::string &n = pak.nodes[i].name;
+            if (n == "room0") room_zero.room = (int)i;
+            else if (n == "room0_lights") room_zero.lights = (int)i;
+            else if (n == "tv_screen1") room_zero.tv = (int)i;
+        }
+        room_zero.active = room_zero.room >= 0 && room_zero.tv >= 0;
         if (in_cinematic)
-            SDL_Log("intro cinematic: %.1fs, door node %d", pak.cine_duration(),
-                    door_node);
+            SDL_Log("intro cinematic: %.1fs, door node %d%s", pak.cine_duration(),
+                    door_node, room_zero.active ? ", room-zero flicker active" : "");
         if (have_game) {
             for (int i = 0; i < 3; i++) {
                 Atlas *a = game.atlas(ENEMY_ATLAS[i]);
@@ -660,6 +678,7 @@ int main(int argc, char **argv) {
     GLint su_ltype = glGetUniformLocation(prog_static, "u_light_type");
     GLint su_exposure = glGetUniformLocation(prog_static, "u_exposure");
     GLint su_fullbright = glGetUniformLocation(prog_static, "u_fullbright");
+    GLint su_emission = glGetUniformLocation(prog_static, "u_emission");
     GLint ku_viewproj = glGetUniformLocation(prog_skin, "u_viewproj");
     GLint ku_model = glGetUniformLocation(prog_skin, "u_model");
     GLint ku_color = glGetUniformLocation(prog_skin, "u_color");
@@ -675,6 +694,7 @@ int main(int argc, char **argv) {
     GLint ku_ltype = glGetUniformLocation(prog_skin, "u_light_type");
     GLint ku_exposure = glGetUniformLocation(prog_skin, "u_exposure");
     GLint ku_fullbright = glGetUniformLocation(prog_skin, "u_fullbright");
+    GLint ku_emission = glGetUniformLocation(prog_skin, "u_emission");
     GLint ku_has_lm2 = glGetUniformLocation(prog_skin, "u_has_lightmap");
 
     glEnable(GL_DEPTH_TEST);
@@ -1109,6 +1129,34 @@ int main(int argc, char **argv) {
             }
         }
 
+        // ---- RoomZeroAnimator
+        if (room_zero.active) {
+            float f = 1.0f;
+            if (room_zero.flickers_remaining <= 0) {
+                room_zero.wait_timer += dt;
+                if (room_zero.wait_timer >= room_zero.wait_duration) {
+                    room_zero.flickers_remaining = 2;      // flickerCount
+                    room_zero.flicker_timer = 0.0f;
+                }
+            } else {
+                room_zero.flicker_timer += dt;
+                if (room_zero.flicker_timer >= 0.15f) {    // flickerDuration
+                    if (--room_zero.flickers_remaining == 0) {
+                        room_zero.wait_timer = 0.0f;
+                        room_zero.wait_duration = 7.0f + rng.unit() * 5.0f;
+                    }
+                    room_zero.flicker_timer = 0.0f;
+                }
+                float u = room_zero.flicker_timer / (0.15f / 2.0f);
+                if (u > 1.0f) u = 1.0f - u;
+                f = std::sin(u * 3.14159265f / 2.0f);
+            }
+            room_zero.skin = 0.8f + f / 5.0f;
+            room_zero.light_glow = 0.5f + f / 2.0f;
+            room_zero.tv_glow = 0.35f + std::cos(std::fmod(elapsed * 16.0f,
+                                                           3.14159265f)) * 0.05f;
+        }
+
         // ---- camera
         float desired = ps.pos.x + pak.camera_offset.x;
         desired = std::fmax(pak.follow.min_x, std::fmin(pak.follow.max_x, desired));
@@ -1179,9 +1227,11 @@ int main(int argc, char **argv) {
         int nl = (int)(pak.lights.size() < 4 ? pak.lights.size() : 4);
         glUniform1i(su_lcount, nl);
         for (int i = 0; i < nl; i++) {
-            float col[3] = {pak.lights[i].color[0] * pak.lights[i].intensity,
-                            pak.lights[i].color[1] * pak.lights[i].intensity,
-                            pak.lights[i].color[2] * pak.lights[i].intensity};
+            float li = pak.lights[i].intensity;
+            if (room_zero.active && pak.lights[i].type == 2) li = room_zero.light_glow;
+            float col[3] = {pak.lights[i].color[0] * li,
+                            pak.lights[i].color[1] * li,
+                            pak.lights[i].color[2] * li};
             glUniform3fv(su_lpos + i, 1, pak.lights[i].pos);
             glUniform3fv(su_ldir + i, 1, pak.lights[i].dir);
             glUniform1i(su_ltype + i, pak.lights[i].type);
@@ -1216,8 +1266,19 @@ int main(int argc, char **argv) {
                     has_lm = 1;
                 }
             }
+            float emission[3] = {0.0f, 0.0f, 0.0f};
+            if (room_zero.active) {
+                if ((int)ni == room_zero.room) {
+                    for (int k = 0; k < 3; k++) color[k] *= room_zero.skin;
+                } else if ((int)ni == room_zero.lights) {
+                    for (int k = 0; k < 3; k++) emission[k] = room_zero.light_glow * 0.5f;
+                } else if ((int)ni == room_zero.tv) {
+                    for (int k = 0; k < 3; k++) emission[k] = room_zero.tv_glow;
+                }
+            }
             glUniformMatrix4fv(su_model, 1, GL_FALSE, nd.world.m);
             glUniform4fv(su_color, 1, color);
+            glUniform3fv(su_emission, 1, emission);
             glUniform1i(su_has_tex, has_tex);
             glUniform1i(su_has_lm, has_lm);
             glBindVertexArray(m.vao);
@@ -1238,6 +1299,7 @@ int main(int argc, char **argv) {
             glUniform4fv(ku_ambient, 1, pak.ambient);
             glUniform1f(ku_exposure, exposure);
             glUniform1i(ku_fullbright, fullbright ? 1 : 0);
+            { float noem[3] = {0.0f, 0.0f, 0.0f}; glUniform3fv(ku_emission, 1, noem); }
             glUniform1i(ku_has_lm2, 0);
             {
                 int knl = (int)(pak.lights.size() < 4 ? pak.lights.size() : 4);
