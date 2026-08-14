@@ -555,8 +555,8 @@ int main(int argc, char **argv) {
         upper_mask = subtree_mask(player, upper);
         int masked = 0;
         for (auto v : upper_mask) masked += v;
-        SDL_Log("upper-body mixing root: node %d (%d of %zu joints)", upper,
-                masked, player.nodes.size());
+        SDL_Log("upper-body mixing root: node %d (%d of %lu joints)", upper,
+                masked, (unsigned long)player.nodes.size());
     }
 
     float follow_height = 1.77f;   // CameraFollowPoint local y
@@ -710,9 +710,9 @@ int main(int argc, char **argv) {
             SDL_Log("music: %s -> %s (voice %d)", music_for(name),
                     track ? "loaded" : "MISSING", music_voice);
         }
-        SDL_Log("LEVEL %s at %.1fs: %zu nodes, %zu enemies, %zu exits",
-                name.c_str(), elapsed, pak.nodes.size(), enemies.size(),
-                pak.exits.size());
+        SDL_Log("LEVEL %s at %.1fs: %lu nodes, %lu enemies, %lu exits",
+                name.c_str(), elapsed, (unsigned long)pak.nodes.size(),
+                (unsigned long)enemies.size(), (unsigned long)pak.exits.size());
         return true;
     };
 

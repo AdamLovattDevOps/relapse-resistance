@@ -10,7 +10,11 @@ Scenarios:
   melee     level 5 with fists only, so tough enemies survive a hit and scream
   pacifist  a bot that never attacks, to exercise dying and restarting
 
-  tools/e2e_test.py [full|melee|pacifist|all]
+  tools/e2e_test.py [full|melee|pacifist|all] [--target linux|appimage|windows]
+
+The same assertions run against every platform we ship, so a port is not
+"done" until this suite passes on it. --target windows runs the cross-compiled
+.exe on the Windows box over SSH and pulls its logs and screenshots back.
 """
 import os
 import re
@@ -19,6 +23,79 @@ import sys
 
 PORT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "port")
 SHOTS = "/tmp/relapse-e2e"
+
+WIN_HOST = "lovat@192.168.0.243"
+WIN_DIR = "C:/srv/relapse"      # forward slashes suit scp and fopen alike
+
+
+class LocalRunner:
+    name = "linux"
+
+    def run(self, args, budget):
+        cmd = ["./relapse"] + args + ["--no-audio", "--width", "640", "--height", "480"]
+        p = subprocess.run(cmd, cwd=PORT, capture_output=True, text=True,
+                           timeout=budget + 90)
+        return p.returncode, p.stdout + p.stderr
+
+    def collect_shots(self, local_dir):
+        return local_dir            # written directly
+
+
+class AppImageRunner:
+    """The shipped AppImage, exercised exactly as a user would run it."""
+    name = "appimage"
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
+                        "dist", "Relapse-Resistance-x86_64.AppImage")
+
+    def run(self, args, budget):
+        cmd = [self.path] + args + ["--no-audio", "--width", "640", "--height", "480"]
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=budget + 90)
+        return p.returncode, p.stdout + p.stderr
+
+    def collect_shots(self, local_dir):
+        return local_dir
+
+
+class SshRunner:
+    """Runs the Windows build on the real machine and brings the output back."""
+    name = "windows"
+
+    def __init__(self, host=WIN_HOST, remote=WIN_DIR):
+        self.host, self.remote = host, remote
+
+    def run(self, args, budget):
+        args = args + ["--no-audio", "--width", "640", "--height", "480"]
+        arglist = ",".join(f'"{a}"' for a in args)
+        ps = (f"cd {self.remote}; "
+              f"Remove-Item out.txt,err.txt -ErrorAction SilentlyContinue; "
+              # note the doubled backslash: this string is not raw
+              f"$p = Start-Process -FilePath .\\relapse.exe -ArgumentList {arglist} "
+              f"-NoNewWindow -Wait -PassThru "
+              f"-RedirectStandardOutput out.txt -RedirectStandardError err.txt; "
+              f"\"exit=$($p.ExitCode)\"; "
+              f"Get-Content err.txt -ErrorAction SilentlyContinue; "
+              f"Get-Content out.txt -ErrorAction SilentlyContinue")
+        p = subprocess.run(["ssh", self.host, ps], capture_output=True, text=True,
+                           timeout=budget + 180)
+        out = p.stdout + p.stderr
+        m = re.search(r"exit=(-?\d+)", out)
+        code = int(m.group(1)) if m else 1
+        return code, out
+
+    def collect_shots(self, local_dir):
+        os.makedirs(local_dir, exist_ok=True)
+        for f in os.listdir(local_dir):
+            if f.endswith(".ppm"):
+                os.unlink(os.path.join(local_dir, f))
+        subprocess.run(f'scp -q "{self.host}:{self.remote}/shots/*.ppm" {local_dir}',
+                       shell=True, capture_output=True)
+        return local_dir
+
+    def shot_dir(self):
+        return self.remote + "/shots"
+
+
+RUNNER = LocalRunner()
 
 
 class Report:
@@ -37,11 +114,7 @@ class Report:
 
 
 def run(args, budget):
-    """Run the game and return its log."""
-    cmd = ["./relapse"] + args + ["--no-audio", "--width", "640", "--height", "480"]
-    p = subprocess.run(cmd, cwd=PORT, capture_output=True, text=True,
-                       timeout=budget + 90)
-    return p.returncode, p.stdout + p.stderr
+    return RUNNER.run(args, budget)
 
 
 def sfx_times(log):
@@ -69,8 +142,10 @@ def scenario_full(r):
             os.unlink(os.path.join(SHOTS, f))
 
     budget = 600
+    remote_shots = getattr(RUNNER, "shot_dir", lambda: SHOTS)()
     code, log = run(["--bot", "--log-audio", "--max-time", str(budget),
-                     "--shot-each", SHOTS], budget)
+                     "--shot-each", remote_shots], budget)
+    RUNNER.collect_shots(SHOTS)
 
     r.check("process exited cleanly", code == 0, f"exit {code}")
     r.check("no timeout", "BOT: TIMEOUT" not in log)
@@ -138,7 +213,7 @@ def scenario_full(r):
     try:
         import statistics
         from PIL import Image
-        bad = []
+        bad = [] if shots else ["no frames captured"]
         for f in shots:
             m = statistics.mean(
                 Image.open(os.path.join(SHOTS, f)).convert("L").get_flattened_data())
@@ -190,7 +265,17 @@ def scenario_pacifist(r):
 
 
 def main():
-    which = sys.argv[1] if len(sys.argv) > 1 else "all"
+    global RUNNER
+    argv = [a for a in sys.argv[1:]]
+    which = "all"
+    for i, a in enumerate(argv):
+        if a == "--target" and i + 1 < len(argv):
+            target = argv[i + 1]
+            RUNNER = {"windows": SshRunner, "appimage": AppImageRunner,
+                      "linux": LocalRunner}.get(target, LocalRunner)()
+        elif not a.startswith("--") and (i == 0 or argv[i - 1] != "--target"):
+            which = a
+    print(f"target: {RUNNER.name}")
     r = Report()
     if which in ("all", "full"):
         scenario_full(r)

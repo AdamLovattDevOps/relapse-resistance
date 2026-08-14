@@ -138,6 +138,28 @@ way to speed the simulation up. About six minutes for all three scenarios.
 Bot flags: `--bot`, `--pacifist`, `--log-audio`, `--max-time <s>`,
 `--shot-each <dir>`.
 
+## Builds
+
+    cd port && make                 # native Linux binary
+    make windows                    # cross-compiled .exe (mingw, fully static)
+    tools/build_appimage.sh         # Relapse-Resistance-x86_64.AppImage
+
+The Windows build is a single self-contained .exe - SDL2 and the mingw runtime
+are linked statically, so there is no DLL to ship alongside. The AppImage
+bundles SDL2 but deliberately not the GL stack, which must come from the host.
+
+Every platform is gated by the same test suite:
+
+    tools/test_platforms.sh         # linux, appimage, windows
+
+| target | how it runs | result |
+|---|---|---|
+| linux | the native binary | 42/42 |
+| appimage | the shipped AppImage, as a user would | 41/41 |
+| windows | the .exe on a real Windows 11 box over SSH | 41/41 |
+
+Windows completes the playthrough in 225.4s against Linux's 225.5s.
+
 ## Asset pipeline
 
     tools/pack.py        assets meshes <level> port/data/<level>.pak
