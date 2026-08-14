@@ -3,7 +3,7 @@
 # this passes on it.
 cd "$(dirname "$(readlink -f "$0")")/.." || exit 1
 fail=0
-for target in linux appimage windows; do
+for target in linux appimage windows android; do
     echo "############ $target ############"
     ./venv/bin/python tools/e2e_test.py all --target "$target" || fail=1
 done

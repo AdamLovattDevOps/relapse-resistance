@@ -239,8 +239,7 @@ static void upload_pak(Pak &pak) {
 
 // ---------------------------------------------------------------- shaders
 
-static const char *STATIC_VS = R"(#version 330 core
-layout(location=0) in vec3 a_pos;
+static const char *STATIC_VS = R"(layout(location=0) in vec3 a_pos;
 layout(location=1) in vec3 a_normal;
 layout(location=2) in vec2 a_uv;
 layout(location=3) in vec2 a_uv1;
@@ -259,8 +258,7 @@ void main() {
 }
 )";
 
-static const char *SKIN_VS = R"(#version 330 core
-layout(location=0) in vec3 a_pos;
+static const char *SKIN_VS = R"(layout(location=0) in vec3 a_pos;
 layout(location=1) in vec3 a_normal;
 layout(location=2) in vec2 a_uv;
 layout(location=3) in vec4 a_weights;
@@ -295,8 +293,7 @@ void main() {
 //   SetTexture[_LightMap] combine texture * constant
 //   SetTexture[_MainTex]  combine texture * previous
 // so the result is mainTex * lightmap * colour with no dynamic term at all.
-static const char *LIT_FS = R"(#version 330 core
-in vec3 v_normal;
+static const char *LIT_FS = R"(in vec3 v_normal;
 in vec2 v_uv;
 in vec2 v_uv1;
 in vec3 v_world;
@@ -469,9 +466,17 @@ int main(int argc, char **argv) {
         SDL_Log("SDL_Init: %s", SDL_GetError());
         return 1;
     }
+#ifdef RR_GLES
+    // GLES 3.0 is the mobile equivalent of the desktop 3.3 core feature set
+    // this port uses: VAOs, integer vertex attributes, uniform arrays.
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+#else
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+#endif
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
 
@@ -496,7 +501,14 @@ int main(int argc, char **argv) {
     GamePak game;
     bool have_game = load_gamepak((data_dir + "/game.gpak").c_str(), game);
     if (have_game)
-        for (auto &a : game.atlases) upload_texture(a.texture);
+        for (auto &a : game.atlases) {
+            upload_texture(a.texture);
+            // Sprite atlases are drawn screen-aligned and never need mipmaps.
+            // Asking for them cost nothing on desktop but left the 1024px
+            // atlases sampling black under the emulator's GLES driver.
+            glBindTexture(GL_TEXTURE_2D, a.texture.id);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        }
 
     SpriteBatch sprites;
     sprites.init();
@@ -1726,14 +1738,21 @@ int main(int argc, char **argv) {
             int sw = 0, sh = 0;
             SDL_GL_GetDrawableSize(win, &sw, &sh);
             glPixelStorei(GL_PACK_ALIGNMENT, 1);
-            std::vector<uint8_t> px((size_t)sw * sh * 3);
-            glReadPixels(0, 0, sw, sh, GL_RGB, GL_UNSIGNED_BYTE, px.data());
+            // GLES only guarantees RGBA readback, so read RGBA and drop alpha
+            std::vector<uint8_t> px((size_t)sw * sh * 4);
+            glReadPixels(0, 0, sw, sh, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+            std::vector<uint8_t> rgb((size_t)sw * sh * 3);
+            for (size_t i = 0; i < (size_t)sw * sh; i++) {
+                rgb[i * 3 + 0] = px[i * 4 + 0];
+                rgb[i * 3 + 1] = px[i * 4 + 1];
+                rgb[i * 3 + 2] = px[i * 4 + 2];
+            }
             std::string out = std::string(shot_dir) + "/" + level_shot_name + ".ppm";
             FILE *lf = std::fopen(out.c_str(), "wb");
             if (lf) {
                 std::fprintf(lf, "P6\n%d %d\n255\n", sw, sh);
                 for (int y = sh - 1; y >= 0; y--)
-                    std::fwrite(&px[(size_t)y * sw * 3], 1, (size_t)sw * 3, lf);
+                    std::fwrite(&rgb[(size_t)y * sw * 3], 1, (size_t)sw * 3, lf);
                 std::fclose(lf);
                 SDL_Log("SHOT %s", out.c_str());
             }
@@ -1743,13 +1762,19 @@ int main(int argc, char **argv) {
             int sw = 0, sh = 0;
             SDL_GL_GetDrawableSize(win, &sw, &sh);
             glPixelStorei(GL_PACK_ALIGNMENT, 1);
-            std::vector<uint8_t> px((size_t)sw * sh * 3);
-            glReadPixels(0, 0, sw, sh, GL_RGB, GL_UNSIGNED_BYTE, px.data());
+            std::vector<uint8_t> px((size_t)sw * sh * 4);
+            glReadPixels(0, 0, sw, sh, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+            std::vector<uint8_t> rgb((size_t)sw * sh * 3);
+            for (size_t i = 0; i < (size_t)sw * sh; i++) {
+                rgb[i * 3 + 0] = px[i * 4 + 0];
+                rgb[i * 3 + 1] = px[i * 4 + 1];
+                rgb[i * 3 + 2] = px[i * 4 + 2];
+            }
             FILE *f = std::fopen(shot_path, "wb");
             if (f) {
                 std::fprintf(f, "P6\n%d %d\n255\n", sw, sh);
                 for (int y = sh - 1; y >= 0; y--)
-                    std::fwrite(&px[(size_t)y * sw * 3], 1, (size_t)sw * 3, f);
+                    std::fwrite(&rgb[(size_t)y * sw * 3], 1, (size_t)sw * 3, f);
                 std::fclose(f);
                 SDL_Log("wrote %s (%dx%d)", shot_path, sw, sh);
             }

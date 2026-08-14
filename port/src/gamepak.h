@@ -174,8 +174,7 @@ struct Mixer {
 
 // ---------------------------------------------------------------- sprites
 
-static const char *SPRITE_VS = R"(#version 330 core
-layout(location=0) in vec3 a_pos;
+static const char *SPRITE_VS = R"(layout(location=0) in vec3 a_pos;
 layout(location=1) in vec2 a_uv;
 layout(location=2) in vec4 a_color;
 uniform mat4 u_viewproj;
@@ -188,8 +187,7 @@ void main() {
 }
 )";
 
-static const char *SPRITE_FS = R"(#version 330 core
-in vec2 v_uv;
+static const char *SPRITE_FS = R"(in vec2 v_uv;
 in vec4 v_color;
 uniform sampler2D u_tex;
 out vec4 frag;

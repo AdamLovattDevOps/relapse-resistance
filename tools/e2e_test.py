@@ -10,7 +10,7 @@ Scenarios:
   melee     level 5 with fists only, so tough enemies survive a hit and scream
   pacifist  a bot that never attacks, to exercise dying and restarting
 
-  tools/e2e_test.py [full|melee|pacifist|all] [--target linux|appimage|windows]
+  tools/e2e_test.py [full|melee|pacifist|all] [--target linux|appimage|windows|android]
 
 The same assertions run against every platform we ship, so a port is not
 "done" until this suite passes on it. --target windows runs the cross-compiled
@@ -20,6 +20,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 PORT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "port")
 SHOTS = "/tmp/relapse-e2e"
@@ -53,6 +54,57 @@ class AppImageRunner:
         return p.returncode, p.stdout + p.stderr
 
     def collect_shots(self, local_dir):
+        return local_dir
+
+
+class AndroidRunner:
+    """Drives the APK on a connected device or emulator via adb. The activity
+    forwards an "args" intent extra to SDL_main, so the same flags work."""
+    name = "android"
+    ADB = os.path.expanduser("~/android/sdk/platform-tools/adb")
+    PKG = "com.shadygames.relapse.port"
+    ACTIVITY = PKG + "/org.libsdl.app.RelapseActivity"
+    REMOTE_SHOTS = "/sdcard/Android/data/" + PKG + "/files/shots"
+
+    def _adb(self, *args, **kw):
+        return subprocess.run([self.ADB] + list(args), capture_output=True,
+                              text=True, **kw)
+
+    def run(self, args, budget):
+        args = args + ["--no-audio"]
+        self._adb("shell", "am", "force-stop", self.PKG)
+        self._adb("shell", "mkdir", "-p", self.REMOTE_SHOTS)
+        self._adb("logcat", "-c")
+        self._adb("shell", "am", "start", "-n", self.ACTIVITY, "--es", "args",
+                  "'" + " ".join(args) + "'")
+        # wait for the process to disappear, i.e. the run finished
+        deadline = time.time() + budget + 120
+        time.sleep(5)
+        while time.time() < deadline:
+            pid = self._adb("shell", "pidof", self.PKG).stdout.strip()
+            if not pid:
+                break
+            time.sleep(5)
+        log = self._adb("logcat", "-d", "-s", "SDL/APP:V").stdout
+        # strip logcat's prefix so the assertions see the same text as desktop
+        cleaned = "\n".join(re.sub(r"^.*SDL/APP\s*:\s*", "", l) for l in log.splitlines())
+        code = 0 if "TIMEOUT" not in cleaned or "--max-time" in " ".join(args) else 1
+        return code, cleaned
+
+    def shot_dir(self):
+        return self.REMOTE_SHOTS
+
+    def collect_shots(self, local_dir):
+        os.makedirs(local_dir, exist_ok=True)
+        for f in os.listdir(local_dir):
+            if f.endswith(".ppm"):
+                os.unlink(os.path.join(local_dir, f))
+        self._adb("pull", self.REMOTE_SHOTS, local_dir + "/pulled")
+        pulled = os.path.join(local_dir, "pulled")
+        if os.path.isdir(pulled):
+            for f in os.listdir(pulled):
+                if f.endswith(".ppm"):
+                    os.rename(os.path.join(pulled, f), os.path.join(local_dir, f))
         return local_dir
 
 
@@ -272,6 +324,7 @@ def main():
         if a == "--target" and i + 1 < len(argv):
             target = argv[i + 1]
             RUNNER = {"windows": SshRunner, "appimage": AppImageRunner,
+                      "android": AndroidRunner,
                       "linux": LocalRunner}.get(target, LocalRunner)()
         elif not a.startswith("--") and (i == 0 or argv[i - 1] != "--target"):
             which = a

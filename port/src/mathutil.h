@@ -3,7 +3,12 @@
 #pragma once
 
 #include <SDL2/SDL.h>
+#if defined(__ANDROID__) || defined(SDL_VIDEO_OPENGL_ES2)
+#define RR_GLES 1
+#include <SDL2/SDL_opengles2.h>
+#else
 #include <SDL2/SDL_opengl.h>
+#endif
 
 #include <array>
 #include <cmath>
@@ -242,9 +247,17 @@ static inline GLuint upload_texture(Texture &t) {
     return t.id;
 }
 
-static inline GLuint compile_shader(GLenum type, const char *src) {
+// Shaders are written once; only the version/precision preamble differs.
+#ifdef RR_GLES
+#define RR_GLSL_VERSION "#version 300 es\nprecision highp float;\nprecision highp int;\n"
+#else
+#define RR_GLSL_VERSION "#version 330 core\n"
+#endif
+
+static inline GLuint compile_shader(GLenum type, const char *body) {
+    const char *parts[2] = {RR_GLSL_VERSION, body};
     GLuint s = glCreateShader(type);
-    glShaderSource(s, 1, &src, nullptr);
+    glShaderSource(s, 2, parts, nullptr);
     glCompileShader(s);
     GLint ok = 0;
     glGetShaderiv(s, GL_COMPILE_STATUS, &ok);

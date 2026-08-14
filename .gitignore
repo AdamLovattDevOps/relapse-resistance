@@ -18,3 +18,9 @@ venv/
 __pycache__/
 *.pyc
 dist/
+android/app/build/
+android/app/src/main/assets/
+android/.gradle/
+android/local.properties
+android/app/jni/SDL
+android/app/jni/SDL2
