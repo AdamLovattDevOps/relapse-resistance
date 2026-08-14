@@ -113,6 +113,23 @@ Debug flags: `--free-cam`, `--anim <clip>`, `--auto-walk <s>`, `--auto-attack`,
 `--start-x <x>`, `--no-menu`, `--screenshot out.ppm --shot-delay <s>`,
 `--no-audio`.
 
+## Automated end-to-end test
+
+    tools/e2e_test.sh
+
+Plays the game from the title screen to the end with the built-in bot and
+asserts the run. The bot is a *player*, not a fast-forward: it runs at real
+time and taps no faster than a person can (attacks rate limited to about three
+a second, direction simply held), so a pass means a person can finish the game.
+Takes about four minutes.
+
+It asserts: no crash, all six levels reached, the run completes, at most three
+deaths, the intro cinematic was not skipped, no level was cleared suspiciously
+fast (which catches walking backwards out of a level), a screenshot per level,
+and that none of those frames is black or blown out.
+
+Bot flags: `--bot`, `--max-time <s>`, `--shot-each <dir>`.
+
 ## Asset pipeline
 
     tools/pack.py        assets meshes <level> port/data/<level>.pak

@@ -424,6 +424,9 @@ int main(int argc, char **argv) {
     bool auto_attack = false; // debug: swing continuously
     bool skip_menu = false;
     float start_x = 1e30f;   // debug: override the spawn
+    bool bot = false;        // --bot: play the game automatically
+    float max_time = 0.0f;   // --max-time: give up after N seconds
+    const char *shot_dir = nullptr;  // --shot-each: one screenshot per level
     float auto_start = 0.0f; // debug: press PLAY automatically after N seconds
     float master_volume = 1.0f;
     float exposure = 1.0f;    // display calibration knob, not fidelity
@@ -449,6 +452,9 @@ int main(int argc, char **argv) {
         else if (!std::strcmp(argv[i], "--no-menu")) skip_menu = true;
         else if (!std::strcmp(argv[i], "--auto-start") && i + 1 < argc) auto_start = (float)atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--start-x") && i + 1 < argc) start_x = (float)atof(argv[++i]);
+        else if (!std::strcmp(argv[i], "--bot")) bot = true;
+        else if (!std::strcmp(argv[i], "--max-time") && i + 1 < argc) max_time = (float)atof(argv[++i]);
+        else if (!std::strcmp(argv[i], "--shot-each") && i + 1 < argc) shot_dir = argv[++i];
         else if (!std::strcmp(argv[i], "--width") && i + 1 < argc) width = atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--height") && i + 1 < argc) height = atoi(argv[++i]);
     }
@@ -574,6 +580,16 @@ int main(int argc, char **argv) {
     float waypoint_speed = 2.0f;
     float door_angle = 270.0f;      // IntroCinematic resets the door to 270 deg
     bool pad_skip_prev = false;
+    float elapsed = 0.0f;
+    float forward_dir = 1.0f;     // which way this level progresses
+    float level_shot_at = -1.0f;  // when to grab this level's screenshot
+    std::string level_shot_name;
+    int bot_deaths = 0;
+    float bot_death_timer = 0.0f;
+    // The bot must not out-press a human: taps are rate limited to roughly
+    // what a finger or key can manage, and direction is simply held.
+    float bot_attack_cooldown = 0.0f;
+    float bot_tap_cooldown = 0.0f;
     // RoomZeroAnimator: the cell's light flickers and the TV screen pulses
     struct RoomZero {
         int room = -1, lights = -1, tv = -1;
@@ -614,14 +630,25 @@ int main(int argc, char **argv) {
         cam_vel_x = 0.0f;
         // levels alternate direction; face whichever exit continues the game
         {
+            // Prefer an exit that continues the chain. The last level's exits
+            // both return to the menu, so fall back to the one furthest from
+            // the spawn - that is the far end of the level, not the way in.
             const Pak::LevelExit *fwd = nullptr;
             for (const auto &e : pak.exits) {
                 std::string sc = e.scene;
                 for (auto &ch : sc) ch = (char)tolower(ch);
                 if (sc.rfind("level", 0) == 0 || sc.empty()) { fwd = &e; break; }
             }
+            if (!fwd) {
+                float best = -1.0f;
+                for (const auto &e : pak.exits) {
+                    float d = std::fabs(e.pos.x - ps.pos.x);
+                    if (d > best) { best = d; fwd = &e; }
+                }
+            }
             if (fwd) {
                 ps.facing = (fwd->pos.x >= ps.pos.x) ? 1.0f : -1.0f;
+                forward_dir = ps.facing;
                 ps.yaw = ps.facing > 0 ? 90.0f : -90.0f;
                 SDL_Log("  forward exit x=%.1f -> %s (facing %s)", fwd->pos.x,
                         fwd->scene.empty() ? "<next>" : fwd->scene.c_str(),
@@ -640,6 +667,10 @@ int main(int argc, char **argv) {
                 door_base = pak.nodes[i].world;
                 break;
             }
+        if (shot_dir) {
+            level_shot_at = elapsed + 2.0f;
+            level_shot_name = name;
+        }
         room_zero = RoomZero{};
         for (size_t i = 0; i < pak.nodes.size(); i++) {
             const std::string &n = pak.nodes[i].name;
@@ -669,8 +700,9 @@ int main(int argc, char **argv) {
             SDL_Log("music: %s -> %s (voice %d)", music_for(name),
                     track ? "loaded" : "MISSING", music_voice);
         }
-        SDL_Log("%s: %zu nodes, %zu enemies, %zu exits", name.c_str(),
-                pak.nodes.size(), enemies.size(), pak.exits.size());
+        SDL_Log("LEVEL %s at %.1fs: %zu nodes, %zu enemies, %zu exits",
+                name.c_str(), elapsed, pak.nodes.size(), enemies.size(),
+                pak.exits.size());
         return true;
     };
 
@@ -749,7 +781,7 @@ int main(int argc, char **argv) {
     bool running = true, mouse_look = false;
     float free_yaw = 90.0f, free_pitch = 0.0f;
     Uint64 prev = SDL_GetPerformanceCounter();
-    float elapsed = 0.0f, heart_timer = 0.0f, hud_alpha = 1.0f;
+    float heart_timer = 0.0f, hud_alpha = 1.0f;
     bool heart_big = false;
 
     while (running) {
@@ -758,6 +790,10 @@ int main(int argc, char **argv) {
         prev = now;
         if (dt > 0.1f) dt = 0.1f;
         elapsed += dt;
+        if (max_time > 0.0f && elapsed > max_time) {
+            SDL_Log("BOT: TIMEOUT after %.1fs", elapsed);
+            running = false;
+        }
 
         SDL_GL_GetDrawableSize(win, &width, &height);
         {
@@ -875,6 +911,37 @@ int main(int argc, char **argv) {
             }
         }
 
+        // --bot: decide intent before the video/menu/restart handlers read it
+        if (bot) {
+            bot_attack_cooldown -= dt;
+            bot_tap_cooldown -= dt;
+            if (player_video.playing() || in_menu) {
+                if (bot_tap_cooldown <= 0.0f) {       // one tap, not a hold
+                    start_pressed = true;
+                    bot_tap_cooldown = 0.6f;
+                }
+            } else if (ps.dead) {
+                bot_death_timer += dt;
+                if (bot_death_timer > 1.5f) {
+                    bot_deaths++;
+                    bot_death_timer = 0.0f;
+                    restart = true;
+                    SDL_Log("BOT: died, restarting (%d)", bot_deaths);
+                }
+            } else if (!in_cinematic && !walking_to_waypoint && !ps.attacking
+                       && bot_attack_cooldown <= 0.0f) {
+                for (const auto &en : enemies) {
+                    if (!en.alive || en.state == MS_DEAD) continue;
+                    float d = (en.pos.x - ps.pos.x) * forward_dir;
+                    if (d > 0.0f && d < 2.0f) {
+                        attack_pressed = true;
+                        bot_attack_cooldown = 0.35f;  // ~3 presses a second
+                        break;
+                    }
+                }
+            }
+        }
+
         if (restart) {
             ps.health = rules.player_max_health;
             ps.will_power = 0;
@@ -979,6 +1046,9 @@ int main(int argc, char **argv) {
                 if (have_game) mixer.play(game.sound("select1"), 0.7f);
             }
             axis = 0.0f;
+        }
+        if (bot && !in_menu && !in_cinematic && !walking_to_waypoint && !ps.dead) {
+            axis = forward_dir;                       // always advance
         }
         if (auto_walk > 0.0f && elapsed < auto_walk) axis = ps.facing;
         if (auto_attack && !in_menu && std::fmod(elapsed, 0.6f) < 0.02f)
@@ -1216,6 +1286,9 @@ int main(int argc, char **argv) {
                 start_x = 1e30f;          // spawn where the next level says
                 load_level(next);
             } else {
+                SDL_Log("RUN COMPLETE: %s -> title at %.1fs, %d will power",
+                        level_name.c_str(), elapsed, ps.will_power);
+                if (bot) running = false;
                 in_menu = true;           // the run ends back at the title
                 menu_time = 0.0f;
                 if (music_voice >= 0) mixer.stop(music_voice);
@@ -1612,6 +1685,24 @@ int main(int argc, char **argv) {
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             player_video.draw(sprites, mat_ortho(0.0f, 480.0f, 320.0f, 0.0f));
             glEnable(GL_DEPTH_TEST);
+        }
+
+        if (shot_dir && level_shot_at > 0.0f && elapsed >= level_shot_at) {
+            level_shot_at = -1.0f;
+            int sw = 0, sh = 0;
+            SDL_GL_GetDrawableSize(win, &sw, &sh);
+            glPixelStorei(GL_PACK_ALIGNMENT, 1);
+            std::vector<uint8_t> px((size_t)sw * sh * 3);
+            glReadPixels(0, 0, sw, sh, GL_RGB, GL_UNSIGNED_BYTE, px.data());
+            std::string out = std::string(shot_dir) + "/" + level_shot_name + ".ppm";
+            FILE *lf = std::fopen(out.c_str(), "wb");
+            if (lf) {
+                std::fprintf(lf, "P6\n%d %d\n255\n", sw, sh);
+                for (int y = sh - 1; y >= 0; y--)
+                    std::fwrite(&px[(size_t)y * sw * 3], 1, (size_t)sw * 3, lf);
+                std::fclose(lf);
+                SDL_Log("SHOT %s", out.c_str());
+            }
         }
 
         if (shot_path && elapsed >= shot_delay) {
