@@ -11,7 +11,7 @@ Legend: **done** faithful · **partial** works but simplified · **missing** not
 | Class | What it does in the original | Impact |
 |---|---|---|
 | ~~`IntroCinematic`~~ | **DONE.** Level0 opening: camera flies along the "Take 001" path (`camera1` position, `camera1_aim1` look-at, `camera1_up1` up), baked to a 30 Hz table at pack time; `room0_door` swings from 270° toward 70° after the level's 14 s delay with damping 4; the HUD fades out and the player is hidden, as `GameController` does. | Was the "missing video" after PLAY — it is a scripted camera move, not a movie file. |
-| `RoomZeroAnimator` | Drives the `Room0` Animator (the cell's own animation) during the intro. | Cell is static. |
+| ~~`RoomZeroAnimator`~~ | **DONE.** Pulses the TV material's `_Emission` (0.35 + cos(t*16 % pi) * 0.05) and flickers the cell light - first at 4.5s, then every 7-12s, two 0.15s flickers - driving the point light intensity, the wall colour and the fixture emission together. | - |
 | `LoadingLevelController` | The loading screen between levels: `loading_bg`, `loading_text`, and 16 `loading_dot` sprites cycling. All assets are extracted in `LoadAndExtrasAtlas`. | Level changes snap instantly. |
 | `CameraFadeInOut` | Fades the screen in/out over a duration (used on level entry/exit and death). | No transitions. |
 | `ElevatorDoorOpener` | Opens the elevator door when the player approaches (level 5 has the ivy-covered elevator). | Door never opens. |
@@ -42,6 +42,28 @@ Legend: **done** faithful · **partial** works but simplified · **missing** not
 `ICinematic`, `DebugLogger`. These are the original's hand-rolled sprite batcher
 and touch-button UI; the port has an equivalent `SpriteBatch`. `UISpriteButton`
 becomes relevant again only if touch input is added.
+
+## Lighting and shadows: the complete picture
+
+Swept the binary and every scene. There are **no real-time shadows** in the
+original and nothing to port:
+
+- The iPhone player is OpenGL ES 1.1 fixed-function. The shadow keywords in the
+  binary (`SHADOWS_OFF`, `SHADOWS_PCF4`, `SHADOWS_SCREEN`, `ShadowSettings`,
+  `Shadow-ScreenBlur.shader`) are Unity's stock shader library, carried along
+  but unused - 28 of the 75 shipped shaders mention shadows and none of them is
+  used by any of this game's 6 materials.
+- Zero `Projector` objects in any scene, so no blob shadows either.
+- No fog: `m_Fog` is off in all six levels.
+- 6 `Light` objects, one per level: level 0 a point light (0.44 grey, range 10,
+  flickered by RoomZeroAnimator), levels 1-5 a directional light at 0.35.
+- Ambient is 0.2 grey in every level.
+- Materials in use: 8 `Lightmap-Unlit`, 9 `Normal-Diffuse`, 5
+  `Normal-VertexLit`, plus particle/font shaders for the UI.
+
+So every shadow you see is **baked into the five lightmap textures**
+(`room0_LM`, `room1_LM`, `leveltwo_LM`, `levelthree_LM`, `roomexit_LM`). All of
+it is now implemented.
 
 ## Priority order
 

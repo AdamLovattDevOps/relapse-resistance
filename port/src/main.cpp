@@ -317,11 +317,11 @@ void main() {
         frag = vec4(base.rgb * u_exposure + u_emission, base.a);
     } else if (u_has_lightmap != 0) {
         // Lightmapped/Unlit: mainTex * lightmap, no dynamic lighting.
-        // The lightmap UV channel has the opposite V orientation to the
-        // base UVs - verified against reference footage, since the wrong
-        // orientation samples flat regions of the chart atlas and looks
-        // uniformly lit.
-        vec3 lm = texture(u_lightmap, vec2(v_uv1.x, 1.0 - v_uv1.y)).rgb;
+        // UV1 needs no flip - the extraction flip and the pack flip cancel, so
+        // the packed texture is in Unity's own orientation. Confirmed by
+        // rendering the lightmap channel alone: unflipped is smooth and
+        // coherent, flipped is blotchy with black charts.
+        vec3 lm = texture(u_lightmap, v_uv1).rgb;
         frag = vec4(base.rgb * lm * u_exposure + u_emission, base.a);
     } else {
         // Normal-Diffuse / Normal-VertexLit: RenderSettings ambient plus the
@@ -422,7 +422,8 @@ int main(int argc, char **argv) {
     float auto_start = 0.0f; // debug: press PLAY automatically after N seconds
     float master_volume = 1.0f;
     float exposure = 1.0f;    // display calibration knob, not fidelity
-    bool fullbright = true;   // L toggles the shipped lighting on/off
+    bool fullbright = false;  // L toggles the shipped lighting on/off
+    bool widescreen = false;  // the original renders 480x320, i.e. 3:2
 
     for (int i = 1; i < argc; i++) {
         if (!std::strcmp(argv[i], "--screenshot") && i + 1 < argc) shot_path = argv[++i];
@@ -436,6 +437,7 @@ int main(int argc, char **argv) {
         else if (!std::strcmp(argv[i], "--brightness") && i + 1 < argc) exposure = (float)atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--lighting")) fullbright = false;
         else if (!std::strcmp(argv[i], "--fullbright")) fullbright = true;
+        else if (!std::strcmp(argv[i], "--widescreen")) widescreen = true;
         else if (!std::strcmp(argv[i], "--anim") && i + 1 < argc) force_anim = argv[++i];
         else if (!std::strcmp(argv[i], "--auto-walk") && i + 1 < argc) auto_walk = (float)atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--auto-attack")) auto_attack = true;
@@ -1202,12 +1204,23 @@ int main(int argc, char **argv) {
         }
 
         SDL_GL_GetDrawableSize(win, &width, &height);
+        // The original renders at 480x320. Pillarbox to that 3:2 frame so the
+        // composition matches; --widescreen fills the display instead.
+        int vx = 0, vy = 0, vw = width, vh = height;
+        float aspect = (float)width / (float)(height ? height : 1);
+        if (!widescreen) {
+            const float target = 480.0f / 320.0f;
+            if (aspect > target) { vw = (int)(height * target); vx = (width - vw) / 2; }
+            else { vh = (int)(width / target); vy = (height - vh) / 2; }
+            aspect = target;
+        }
         glViewport(0, 0, width, height);
-        glClearColor(0.04f, 0.04f, 0.05f, 1.0f);
+        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glViewport(vx, vy, vw, vh);
+        glClearColor(0.04f, 0.04f, 0.05f, 1.0f);
 
-        Mat4 proj = mat_perspective(60.0f, (float)width / (float)(height ? height : 1),
-                                    0.05f, 400.0f);
+        Mat4 proj = mat_perspective(60.0f, aspect, 0.05f, 400.0f);
         Mat4 view = mat_look_at(eye, eye + look_dir, use_cine_up ? cine_up : Vec3{0, 1, 0});
         // Unity is left-handed (+X is screen-right for a camera looking down
         // +Z); the standard right-handed look-at puts +X on the left, which
