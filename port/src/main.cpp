@@ -13,6 +13,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 
 // ---------------------------------------------------------------- level pak
 
@@ -70,8 +71,8 @@ struct Pak {
         int type;            // 0 spot, 1 directional, 2 point
     };
     std::vector<SceneLight> lights;
-    Vec3 exit_pos{};
-    std::string next_scene;
+    struct LevelExit { Vec3 pos; std::string scene; };
+    std::vector<LevelExit> exits;
     EnemyTuning tuning;
     // IntroCinematic: baked camera table (position, look-at, up per sample)
     std::vector<float> cine;
@@ -113,7 +114,7 @@ static bool load_pak(const char *path, Pak &out) {
     c.read_bytes(magic, 4);
     if (std::memcmp(magic, "RRPK", 4) != 0) { SDL_Log("%s: bad magic", path); return false; }
     uint32_t version = c.read<uint32_t>();
-    if (version != 10) { SDL_Log("%s: unsupported version %u", path, version); return false; }
+    if (version != 11) { SDL_Log("%s: unsupported version %u", path, version); return false; }
 
     uint32_t n = c.read<uint32_t>();
     out.textures.resize(n);
@@ -176,8 +177,12 @@ static bool load_pak(const char *path, Pak &out) {
     out.spawn.z_plane = c.read<float>();
     out.level_min_x = c.read<float>();
     out.level_max_x = c.read<float>();
-    out.exit_pos = {c.read<float>(), c.read<float>(), c.read<float>()};
-    out.next_scene = c.read_name();
+    uint32_t nexits = c.read<uint32_t>();
+    out.exits.resize(nexits);
+    for (auto &e : out.exits) {
+        e.pos = {c.read<float>(), c.read<float>(), c.read<float>()};
+        e.scene = c.read_name();
+    }
     for (int i = 0; i < 4; i++) out.ambient[i] = c.read<float>();
     uint32_t nlights = c.read<uint32_t>();
     out.lights.resize(nlights);
@@ -551,7 +556,6 @@ int main(int argc, char **argv) {
     Rng rng;
     bool in_menu = true;   // set false by --no-menu below
     float menu_time = 0.0f;
-    bool start_pressed = false;
     Pak pak;
     PlayerState ps;
     std::vector<Enemy> enemies;
@@ -608,6 +612,23 @@ int main(int argc, char **argv) {
         drop = WeaponDrop{};
         cam = {pak.camera_world.m[12], pak.camera_world.m[13], pak.camera_world.m[14]};
         cam_vel_x = 0.0f;
+        // levels alternate direction; face whichever exit continues the game
+        {
+            const Pak::LevelExit *fwd = nullptr;
+            for (const auto &e : pak.exits) {
+                std::string sc = e.scene;
+                for (auto &ch : sc) ch = (char)tolower(ch);
+                if (sc.rfind("level", 0) == 0 || sc.empty()) { fwd = &e; break; }
+            }
+            if (fwd) {
+                ps.facing = (fwd->pos.x >= ps.pos.x) ? 1.0f : -1.0f;
+                ps.yaw = ps.facing > 0 ? 90.0f : -90.0f;
+                SDL_Log("  forward exit x=%.1f -> %s (facing %s)", fwd->pos.x,
+                        fwd->scene.empty() ? "<next>" : fwd->scene.c_str(),
+                        ps.facing > 0 ? "right" : "left");
+            }
+        }
+
         in_cinematic = !pak.cine.empty();
         cine_time = 0.0f;
         walking_to_waypoint = false;
@@ -648,9 +669,8 @@ int main(int argc, char **argv) {
             SDL_Log("music: %s -> %s (voice %d)", music_for(name),
                     track ? "loaded" : "MISSING", music_voice);
         }
-        SDL_Log("%s: %zu nodes, %zu enemies, exit x=%.1f -> %s", name.c_str(),
-                pak.nodes.size(), enemies.size(), pak.exit_pos.x,
-                pak.next_scene.c_str());
+        SDL_Log("%s: %zu nodes, %zu enemies, %zu exits", name.c_str(),
+                pak.nodes.size(), enemies.size(), pak.exits.size());
         return true;
     };
 
@@ -710,6 +730,21 @@ int main(int argc, char **argv) {
     glCullFace(GL_BACK);
     glFrontFace(GL_CW);
 
+    // Touch input: the original is a touch game, and its button rects are the
+    // ones GameController lays out. Fingers are tracked individually so
+    // releasing one does not cancel another.
+    enum TouchButton { TB_NONE, TB_LEFT, TB_RIGHT, TB_UP, TB_ATTACK, TB_PAUSE, TB_PLAY };
+    struct HudRect { TouchButton id; float x, y, w, h; };
+    static const HudRect HUD_BUTTONS[] = {
+        {TB_LEFT,   10.25f, 266.25f,  44.0f, 44.0f},
+        {TB_UP,     75.25f, 266.50f,  44.0f, 44.0f},
+        {TB_RIGHT, 140.25f, 266.25f,  44.0f, 44.0f},
+        {TB_ATTACK,367.25f, 266.25f, 103.0f, 41.0f},
+        {TB_PAUSE, 196.00f,  -0.25f,  89.0f, 31.0f},
+    };
+    std::map<SDL_FingerID, TouchButton> fingers;
+    int viewport[4] = {0, 0, width, height};
+
     std::vector<Mat4> node_world, skin;
     bool running = true, mouse_look = false;
     float free_yaw = 90.0f, free_pitch = 0.0f;
@@ -724,8 +759,39 @@ int main(int argc, char **argv) {
         if (dt > 0.1f) dt = 0.1f;
         elapsed += dt;
 
+        SDL_GL_GetDrawableSize(win, &width, &height);
+        {
+            int vx = 0, vy = 0, vw = width, vh = height;
+            if (!widescreen) {
+                const float target = 480.0f / 320.0f;
+                float a = (float)width / (float)(height ? height : 1);
+                if (a > target) { vw = (int)(height * target); vx = (width - vw) / 2; }
+                else { vh = (int)(width / target); vy = (height - vh) / 2; }
+            }
+            viewport[0] = vx; viewport[1] = vy; viewport[2] = vw; viewport[3] = vh;
+        }
+
+        // window-normalised finger position -> HUD space, or TB_NONE
+        auto touch_hit = [&](float nx, float ny, bool menu) {
+            float px = nx * (float)width - (float)viewport[0];
+            float py = ny * (float)height - (float)viewport[1];
+            float hx = px / (float)viewport[2] * 480.0f;
+            float hy = py / (float)viewport[3] * 320.0f;
+            if (menu) {
+                if (hx >= 191.0f && hx <= 191.0f + 98.0f &&
+                    hy >= 210.0f && hy <= 210.0f + 58.0f) return TB_PLAY;
+                return TB_NONE;
+            }
+            for (const auto &b : HUD_BUTTONS) {
+                // a little slop, since fingers are bigger than 44 px
+                if (hx >= b.x - 8.0f && hx <= b.x + b.w + 8.0f &&
+                    hy >= b.y - 8.0f && hy <= b.y + b.h + 8.0f) return b.id;
+            }
+            return TB_NONE;
+        };
+
         SDL_Event e;
-        bool attack_pressed = false, restart = false;
+        bool attack_pressed = false, restart = false, start_pressed = false;
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_QUIT) running = false;
             else if (e.type == SDL_KEYDOWN && !e.key.repeat) {
@@ -750,10 +816,12 @@ int main(int argc, char **argv) {
                 else if (k == SDLK_LCTRL || k == SDLK_f) attack_pressed = true;
                 else if (k == SDLK_RETURN || k == SDLK_KP_ENTER) start_pressed = true;
                 else if (k == SDLK_r) restart = true;
-                else if (k == SDLK_n && !pak.next_scene.empty()) {
-                    std::string next = pak.next_scene;
-                    for (auto &ch : next) ch = (char)tolower(ch);
-                    if (next.rfind("level", 0) == 0) load_level(next);
+                else if (k == SDLK_n) {          // debug: skip to the next level
+                    for (const auto &ex : pak.exits) {
+                        std::string next = ex.scene;
+                        for (auto &ch : next) ch = (char)tolower(ch);
+                        if (next.rfind("level", 0) == 0) { load_level(next); break; }
+                    }
                 }
             } else if (e.type == SDL_CONTROLLERDEVICEADDED) {
                 if (!pad) {
@@ -784,6 +852,16 @@ int main(int argc, char **argv) {
                     SDL_Log("lighting: %s", fullbright ? "OFF (fullbright)"
                                                        : "ON (lightmaps + scene lights)");
                 }
+            } else if (e.type == SDL_FINGERDOWN || e.type == SDL_FINGERMOTION) {
+                TouchButton b = touch_hit(e.tfinger.x, e.tfinger.y, in_menu);
+                fingers[e.tfinger.fingerId] = b;
+                if (e.type == SDL_FINGERDOWN) {
+                    if (in_menu && b == TB_PLAY) start_pressed = true;
+                    else if (!in_menu && b == TB_ATTACK) attack_pressed = true;
+                    if (player_video.playing()) start_pressed = true;   // tap skips
+                }
+            } else if (e.type == SDL_FINGERUP) {
+                fingers.erase(e.tfinger.fingerId);
             } else if (e.type == SDL_MOUSEBUTTONDOWN && free_cam) {
                 mouse_look = true;
                 SDL_SetRelativeMouseMode(SDL_TRUE);
@@ -811,6 +889,18 @@ int main(int argc, char **argv) {
         if (keys[SDL_SCANCODE_RIGHT] || keys[SDL_SCANCODE_D]) axis += 1.0f;
         if (keys[SDL_SCANCODE_SPACE] || keys[SDL_SCANCODE_UP] || keys[SDL_SCANCODE_W])
             jump_held = true;
+        bool touch_left = false, touch_right = false, touch_up = false, touch_attack = false;
+        for (const auto &f : fingers) {
+            if (f.second == TB_LEFT) touch_left = true;
+            else if (f.second == TB_RIGHT) touch_right = true;
+            else if (f.second == TB_UP) touch_up = true;
+            else if (f.second == TB_ATTACK) touch_attack = true;
+        }
+        if (touch_left) axis -= 1.0f;
+        if (touch_right) axis += 1.0f;
+        if (touch_up) jump_held = true;
+        if (touch_attack && !ps.attacking) attack_pressed = true;
+
         if (pad) {
             float ax = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX) / 32767.0f;
             if (std::fabs(ax) > 0.25f) axis += ax;
@@ -890,7 +980,7 @@ int main(int argc, char **argv) {
             }
             axis = 0.0f;
         }
-        if (auto_walk > 0.0f && elapsed < auto_walk) axis = 1.0f;
+        if (auto_walk > 0.0f && elapsed < auto_walk) axis = ps.facing;
         if (auto_attack && !in_menu && std::fmod(elapsed, 0.6f) < 0.02f)
             attack_pressed = true;
         axis = std::fmax(-1.0f, std::fmin(1.0f, axis));
@@ -928,8 +1018,10 @@ int main(int argc, char **argv) {
                                    pak.level_min_x + 1.0f);
         float walk_max = std::fmin(pak.follow.max_target_x + 2.0f,
                                    pak.level_max_x - 1.0f);
-        walk_min = std::fmin(walk_min, pak.exit_pos.x - 1.0f);
-        walk_max = std::fmax(walk_max, pak.exit_pos.x + 1.0f);
+        for (const auto &e : pak.exits) {
+            walk_min = std::fmin(walk_min, e.pos.x - 1.0f);
+            walk_max = std::fmax(walk_max, e.pos.x + 1.0f);
+        }
         if (walk_max < walk_min) walk_max = walk_min;
         ps.pos.x = std::fmax(walk_min, std::fmin(walk_max, ps.pos.x));
 
@@ -1104,9 +1196,13 @@ int main(int argc, char **argv) {
         if (ps.hurt_flash > 0.0f) ps.hurt_flash -= dt;
 
         // ---- level exit
-        if (!in_menu && !ps.dead && !in_cinematic &&
-            std::fabs(ps.pos.x - pak.exit_pos.x) < 2.0f) {
-            std::string next = pak.next_scene;
+        const Pak::LevelExit *hit = nullptr;
+        if (!in_menu && !ps.dead && !in_cinematic && !walking_to_waypoint) {
+            for (const auto &e : pak.exits)
+                if (std::fabs(ps.pos.x - e.pos.x) < 2.0f) { hit = &e; break; }
+        }
+        if (hit) {
+            std::string next = hit->scene;
             for (auto &ch : next) ch = (char)tolower(ch);
             if (next.empty()) {
                 // GameController.LoadScene(null) walks the level chain
@@ -1203,17 +1299,9 @@ int main(int argc, char **argv) {
             look_dir = normalize(Vec3{focus_x, ps.pos.y + 1.2f, ps.pos.z} - eye);
         }
 
-        SDL_GL_GetDrawableSize(win, &width, &height);
-        // The original renders at 480x320. Pillarbox to that 3:2 frame so the
-        // composition matches; --widescreen fills the display instead.
-        int vx = 0, vy = 0, vw = width, vh = height;
-        float aspect = (float)width / (float)(height ? height : 1);
-        if (!widescreen) {
-            const float target = 480.0f / 320.0f;
-            if (aspect > target) { vw = (int)(height * target); vx = (width - vw) / 2; }
-            else { vh = (int)(width / target); vy = (height - vh) / 2; }
-            aspect = target;
-        }
+        int vx = viewport[0], vy = viewport[1], vw = viewport[2], vh = viewport[3];
+        float aspect = widescreen ? (float)width / (float)(height ? height : 1)
+                                  : 480.0f / 320.0f;
         glViewport(0, 0, width, height);
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -1466,7 +1554,8 @@ int main(int argc, char **argv) {
                     draw(buf, bx[i], 20.25f);
                 }
                 // the shipped touch controls, at GameController's coordinates
-                bool held_left = axis < -0.1f, held_right = axis > 0.1f;
+                bool held_left = axis < -0.1f || touch_left;
+                bool held_right = axis > 0.1f || touch_right;
                 draw(held_left ? "arrow_left_on" : "arrow_left", 10.25f, 266.25f, 44, 44);
                 draw(held_right ? "arrow_right_on" : "arrow_right", 140.25f, 266.25f, 44, 44);
                 draw(jump_held ? "arrow_up_on" : "arrow_up", 75.25f, 266.5f, 44, 44);

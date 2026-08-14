@@ -94,16 +94,20 @@ to Steam via Add a Non-Steam Game and launched from Game Mode.
 
 ### Controls
 
-| Action | Keyboard | Gamepad |
-|---|---|---|
-| Start (title) | Enter / Space | A |
-| Walk | A / D or arrows | left stick / d-pad |
-| Jump | Space / W / Up | A |
-| Attack | Ctrl or F | X |
-| Cycle weapon | Tab (or 1/2/3) | Y |
-| Restart level | R | Back |
-| Free camera | F1 (then WASD/QE, hold mouse to look) | - |
-| Quit | Esc | Start |
+Touch works too: the on-screen arrows, ATTACK and the title screen's PLAY are
+live, at the coordinates the original laid them out.
+
+| Action | Keyboard | Gamepad | Touch |
+|---|---|---|---|
+| Start (title) | Enter / Space | A | tap PLAY |
+| Walk | A / D or arrows | left stick / d-pad | on-screen arrows |
+| Jump | Space / W / Up | A | on-screen up arrow |
+| Attack | Ctrl or F | X | ATTACK button |
+| Cycle weapon | Tab (or 1/2/3) | Y | - |
+| Restart level | R | Back | - |
+| Toggle lighting | L | left shoulder | - |
+| Free camera | F1 (then WASD/QE, hold mouse to look) | - | - |
+| Quit | Esc | Start | - |
 
 Debug flags: `--free-cam`, `--anim <clip>`, `--auto-walk <s>`, `--auto-attack`,
 `--start-x <x>`, `--no-menu`, `--screenshot out.ppm --shot-delay <s>`,

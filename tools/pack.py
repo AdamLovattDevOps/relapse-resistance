@@ -18,7 +18,7 @@ import sys
 from PIL import Image
 
 MAGIC = b"RRPK"
-VERSION = 10
+VERSION = 11
 NAME_LEN = 64
 
 
@@ -312,8 +312,7 @@ def main(assets_dir, meshes_dir, level, out_path):
     enemy = {"patientFrequency": 0.0, "orderlyFrequency": 0.0,
              "doctorFrequency": 0.0, "minEnemyCount": 0, "maxEnemyCount": 0,
              "spawnMinX": 0.0, "spawnMaxX": 0.0, "zPlane": -6.0}
-    exit_pos = (0.0, 0.0, 0.0)
-    next_scene = ""
+    exits = []          # levels 2-5 have one at each end
     # EnemyController + the enemy prefab's ActorController, per level
     ai = {"playerSpotDistance": 4.0, "playerSpottedDelay": 0.5,
           "playerAttackDistance": 1.15, "maxRetreatTime": 1.0,
@@ -337,11 +336,11 @@ def main(assets_dir, meshes_dir, level, out_path):
                     if k in fields:
                         enemy_actor[k] = fields[k]
             elif b.get("script_class") == "LevelExitTrigger":
-                next_scene = fields.get("nextSceneName", "")
                 tp = tr_of_go.get(b["game_object"][1])
                 w = world.get(tp)
                 if w:
-                    exit_pos = (w[12], w[13], w[14])
+                    exits.append(((w[12], w[13], w[14]),
+                                  fields.get("nextSceneName", "")))
 
     # Scene lighting for the surfaces that are NOT lightmapped: those use
     # Normal-Diffuse / Normal-VertexLit, i.e. real Lambert from the scene's
@@ -463,8 +462,10 @@ def main(assets_dir, meshes_dir, level, out_path):
         if lo_x > hi_x:
             lo_x, hi_x = 0.0, 0.0
         f.write(struct.pack("<2f", lo_x, hi_x))
-        f.write(struct.pack("<3f", *exit_pos))
-        f.write(name_bytes(next_scene))
+        f.write(struct.pack("<I", len(exits)))
+        for pos, scene in exits:
+            f.write(struct.pack("<3f", *pos))
+            f.write(name_bytes(scene))
         f.write(struct.pack("<4f", *ambient))
         f.write(struct.pack("<I", len(lights)))
         for L in lights:
@@ -494,7 +495,8 @@ def main(assets_dir, meshes_dir, level, out_path):
     print(f"  enemies   {enemy['minEnemyCount']}-{enemy['maxEnemyCount']} on "
           f"x[{enemy['spawnMinX']}, {enemy['spawnMaxX']}] z={enemy['zPlane']}  "
           f"freq p/o/d {enemy['patientFrequency']}/{enemy['orderlyFrequency']}/{enemy['doctorFrequency']}")
-    print(f"  exit      {tuple(round(x,2) for x in exit_pos)} -> {next_scene!r}")
+    for pos, scene in exits:
+        print(f"  exit      x={pos[0]:7.2f} -> {scene!r}")
     kinds = {0: "spot", 1: "directional", 2: "point"}
     print(f"  lighting  ambient {[round(a,2) for a in ambient[:3]]}, "
           f"{len(lights)} lights " +
