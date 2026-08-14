@@ -1,0 +1,19 @@
+# Copyrighted game content and anything derived from it - regenerable via tools/
+com.shadygames.Relapse.ipa
+extracted/
+assets/
+meshes/
+animations/
+scenes/
+media/
+reference/
+/src/
+port/data/
+port/shots/
+port/vendor/
+
+# build output and local environment
+port/relapse
+venv/
+__pycache__/
+*.pyc

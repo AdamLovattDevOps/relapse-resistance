@@ -1,0 +1,164 @@
+# Relapse: Resistance — teardown
+
+Full extraction of the delisted 2009 Eminem iPhone game (`com.shadygames.Relapse`,
+DS Media Labs, Unity iPhone 1.0.2f4), from the archive.org upload `relapse-1.0.0`.
+
+Source IPA: `com.shadygames.Relapse.ipa` — 41.7 MB, md5 `d3ef1baa8a2e15264b3ca62f725adcab`
+(verified against archive.org).
+
+## Layout
+
+    extracted/       unzipped IPA (Payload/Relapse.app)
+    src/             decompiled C#
+      AssemblyCSharp/  33 game classes, 5,232 lines — the whole game
+      UnityEngine/     253 files, the 2009 UnityEngine API surface (reference)
+    assets/          Textures/ (59 PNG) Audio/ (23) Shaders/ (75) TextAssets/ (6)
+                     index.json — every parsed object, typed
+    meshes/          47 OBJ + meshes.json
+    scenes/          rebuilt hierarchy for each level + mainData
+    media/           splash/ending video, icons, extracted frames
+    tools/           the extractors (see below)
+    venv/            python env (UnityPy, Pillow, texture2ddecoder)
+
+## Why custom tools were needed
+
+The Data files are Unity serialized-file **format version 6** — no embedded type
+trees, no version string. UnityPy and AssetRipper can read the object table
+(offsets, sizes, class IDs) but not object bodies; their type databases don't
+reach back to 2009.
+
+Field *order* was recovered from the shipped armv6 binary, which contains the
+serialization field-name strings in registration order:
+
+    strings -a -t d Relapse | grep m_IndexBuffer   # -> m_SubMeshes, m_Vertices, ...
+
+Field *widths* came from the data, constrained by invariants that can't hold by
+accident: a parse must consume the object exactly, texture dimensions must be
+powers of two, mesh indices must be < vertex count, normals must be unit length.
+
+## Tools
+
+    ./venv/bin/python tools/unity2_extract.py extracted/Payload/Relapse.app/Data assets
+    ./venv/bin/python tools/scene_tree.py     extracted/Payload/Relapse.app/Data assets scenes
+    ./venv/bin/python tools/mesh_export.py    extracted/Payload/Relapse.app/Data meshes
+    ./venv/bin/python tools/render_obj.py     Eminem room0     # sanity-render an OBJ
+
+`unity2_extract.py` handles Texture2D, AudioClip, TextAsset, Shader, Material,
+AnimationClip, MonoScript, MonoBehaviour, GameObject and Transform.
+1,354 objects parse, 0 failures.
+
+## Notes
+
+- AudioClips come in two flavours: trailing raw PCM16, or raw AAC access units
+  with a CoreAudio ASBD + esds + 16-byte packet table and no ADTS framing. The
+  extractor reframes the latter into playable ADTS; decoded durations match the
+  stored `m_Length` to within one 23 ms packet.
+- Meshes are 16-bit triangle *strips*; `TangentSpace` is 7 floats
+  (normal, tangent, handedness). Skin weights and bind poses are parsed but not
+  written to the OBJs.
+- The Mach-O has `cryptid = 0` — never FairPlay-encrypted, so it disassembles
+  directly. It contains no game-specific native code: stock Unity trampoline
+  (`iPhone_target2AppDelegate`, `EAGLView`), no analytics or ad SDKs.
+
+## Toolchain
+
+.NET + ILSpy live in `~/.dotnet` (needs `DOTNET_ROOT=$HOME/.dotnet` and
+`$HOME/.dotnet:$HOME/.dotnet/tools` on PATH) — nothing was installed into the
+SteamOS root filesystem, so a system update won't wipe it.
+
+    ilspycmd -o src/AssemblyCSharp -p -r extracted/Payload/Relapse.app/Data \
+        "extracted/Payload/Relapse.app/Data/Assembly - CSharp.dll"
+
+## Legal
+
+The `.ipa` is a delisted 2009 app, but the code, art and music remain the
+property of Shady Games / DS Media Labs. This tree is a local preservation
+teardown, not a redistribution.
+
+---
+
+# Native PC port
+
+C++17 + SDL2 + OpenGL 3.3, one binary, no third-party asset libraries. The
+decompiled C# is treated as a specification; gameplay constants are the
+originals, baked into the paks by the offline tools.
+
+## Play
+
+    port/play.sh                 # title screen, fullscreen
+    port/play.sh level3          # start on a specific level
+    port/play.sh level1 --no-menu --width 1280 --height 720
+
+Also installed as a desktop entry ("Relapse: Resistance"), so it can be added
+to Steam via Add a Non-Steam Game and launched from Game Mode.
+
+### Controls
+
+| Action | Keyboard | Gamepad |
+|---|---|---|
+| Start (title) | Enter / Space | A |
+| Walk | A / D or arrows | left stick / d-pad |
+| Jump | Space / W / Up | A |
+| Attack | Ctrl or F | X |
+| Cycle weapon | Tab (or 1/2/3) | Y |
+| Restart level | R | Back |
+| Free camera | F1 (then WASD/QE, hold mouse to look) | - |
+| Quit | Esc | Start |
+
+Debug flags: `--free-cam`, `--anim <clip>`, `--auto-walk <s>`, `--auto-attack`,
+`--start-x <x>`, `--no-menu`, `--screenshot out.ppm --shot-delay <s>`,
+`--no-audio`.
+
+## Asset pipeline
+
+    tools/pack.py        assets meshes <level> port/data/<level>.pak
+    tools/pack_player.py assets meshes animations level1 port/data/player.ppak
+    tools/pack_game.py   assets port/data/game.gpak
+
+- `<level>.pak` - textures as raw RGBA, meshes as de-stripped triangle lists,
+  materials, one node per drawable with a baked world matrix, the scene camera,
+  the camera-follower bounds, enemy spawn parameters and the level exit.
+- `player.ppak` - 34-node skeleton, skinned mesh with weights and bind poses,
+  weapon attachments bound to wrist joints, and 37 animation clips.
+- `game.gpak` - HUD and enemy sprite atlases with precomputed UVs, plus all
+  audio decoded to 22.05 kHz mono PCM16 (no codec needed at runtime).
+
+## Working
+
+- The original title screen: cross-fading intro plates, scratched overlay,
+  logo, PLAY, menu music.
+- All six levels render with correct geometry, UVs and materials.
+- Skinned, animated player: walk / idle / jump / punch, weapon swapping, with
+  the 9mm and M16 riding the wrist joints.
+- Sprite enemies (patients, orderlies, doctors) spawned from the original
+  per-level frequencies and counts, running EnemyController's actual state
+  machine - WalkingTowards, SpottedPlayer, Advancing, Attacking, Retreating -
+  with per-level spot/attack distances, retreat times and attacks-per-advance,
+  and front/back hit and death animations at the original 14 fps.
+- Weapon drops on the original thresholds: the 9mm at 400 will power points,
+  the M16 at 1200, one drop live at a time, picked up by walking over it.
+- Combat both ways, death and restart, will power scoring.
+- The original HUD: tolerance percentage, pulsing heart, will power points,
+  weapon icon, "YOU RELAPSED".
+- Camera follower with the original per-level bounds; walking into a level exit
+  loads the next level, and a MainMenu exit returns to the title.
+- Audio: per-level music, footsteps, punches, gunshots, screams.
+
+## Not yet
+
+- The intro cinematic and the ending video (both ship as H.264 .m4v; the
+  runtime has no video decoder).
+- The extras/loading screens and high-score menus.
+- No collision against level geometry, so furniture can be walked through;
+  movement is bounded by the level's camera range and exit instead.
+- level0 (the padded cell) opens inside geometry: its camera belongs to the
+  intro cinematic, so the game starts on level1.
+
+## Build
+
+SteamOS has no libc headers or SDL2 headers, so builds happen in the Ubuntu
+24.04 distrobox (glibc 2.39, which runs fine on the host's 2.41):
+
+    distrobox enter dev -- bash -lc 'cd ~/relapse-resistance/port && make'
+
+The binary then runs natively on the host - no container at runtime.
