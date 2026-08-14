@@ -306,12 +306,15 @@ uniform int u_light_type[4];
 uniform vec3 u_light_color[4];
 uniform float u_light_range[4];
 uniform float u_exposure;
+uniform int u_fullbright;
 out vec4 frag;
 void main() {
     vec4 base = u_has_tex != 0 ? texture(u_tex, v_uv) : vec4(0.8, 0.8, 0.8, 1.0);
     base *= u_color;
     if (base.a < 0.02) discard;
-    if (u_has_lightmap != 0) {
+    if (u_fullbright != 0) {
+        frag = vec4(base.rgb * u_exposure, base.a);
+    } else if (u_has_lightmap != 0) {
         // Lightmapped/Unlit: mainTex * lightmap, no dynamic lighting.
         // The lightmap UV channel has the opposite V orientation to the
         // base UVs - verified against reference footage, since the wrong
@@ -418,6 +421,7 @@ int main(int argc, char **argv) {
     float auto_start = 0.0f; // debug: press PLAY automatically after N seconds
     float master_volume = 1.0f;
     float exposure = 1.0f;    // display calibration knob, not fidelity
+    bool fullbright = true;   // L toggles the shipped lighting on/off
 
     for (int i = 1; i < argc; i++) {
         if (!std::strcmp(argv[i], "--screenshot") && i + 1 < argc) shot_path = argv[++i];
@@ -429,6 +433,8 @@ int main(int argc, char **argv) {
         else if (!std::strcmp(argv[i], "--no-audio")) no_audio = true;
         else if (!std::strcmp(argv[i], "--volume") && i + 1 < argc) master_volume = (float)atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--brightness") && i + 1 < argc) exposure = (float)atof(argv[++i]);
+        else if (!std::strcmp(argv[i], "--lighting")) fullbright = false;
+        else if (!std::strcmp(argv[i], "--fullbright")) fullbright = true;
         else if (!std::strcmp(argv[i], "--anim") && i + 1 < argc) force_anim = argv[++i];
         else if (!std::strcmp(argv[i], "--auto-walk") && i + 1 < argc) auto_walk = (float)atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--auto-attack")) auto_attack = true;
@@ -653,6 +659,7 @@ int main(int argc, char **argv) {
     GLint su_ldir = glGetUniformLocation(prog_static, "u_light_dir");
     GLint su_ltype = glGetUniformLocation(prog_static, "u_light_type");
     GLint su_exposure = glGetUniformLocation(prog_static, "u_exposure");
+    GLint su_fullbright = glGetUniformLocation(prog_static, "u_fullbright");
     GLint ku_viewproj = glGetUniformLocation(prog_skin, "u_viewproj");
     GLint ku_model = glGetUniformLocation(prog_skin, "u_model");
     GLint ku_color = glGetUniformLocation(prog_skin, "u_color");
@@ -667,6 +674,7 @@ int main(int argc, char **argv) {
     GLint ku_ldir = glGetUniformLocation(prog_skin, "u_light_dir");
     GLint ku_ltype = glGetUniformLocation(prog_skin, "u_light_type");
     GLint ku_exposure = glGetUniformLocation(prog_skin, "u_exposure");
+    GLint ku_fullbright = glGetUniformLocation(prog_skin, "u_fullbright");
     GLint ku_has_lm2 = glGetUniformLocation(prog_skin, "u_has_lightmap");
 
     glEnable(GL_DEPTH_TEST);
@@ -702,6 +710,11 @@ int main(int argc, char **argv) {
                 SDL_Keycode k = e.key.keysym.sym;
                 if (k == SDLK_ESCAPE) running = false;
                 else if (k == SDLK_F1) free_cam = !free_cam;
+                else if (k == SDLK_l) {
+                    fullbright = !fullbright;
+                    SDL_Log("lighting: %s", fullbright ? "OFF (fullbright)"
+                                                       : "ON (lightmaps + scene lights)");
+                }
                 else if (k == SDLK_TAB) {
                     for (int step = 0; step < 3; step++) {
                         ps.weapon = (ps.weapon + 1) % 3;
@@ -744,6 +757,11 @@ int main(int argc, char **argv) {
                 }
                 else if (b == SDL_CONTROLLER_BUTTON_START) running = false;
                 else if (b == SDL_CONTROLLER_BUTTON_BACK) restart = true;
+                else if (b == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) {
+                    fullbright = !fullbright;
+                    SDL_Log("lighting: %s", fullbright ? "OFF (fullbright)"
+                                                       : "ON (lightmaps + scene lights)");
+                }
             } else if (e.type == SDL_MOUSEBUTTONDOWN && free_cam) {
                 mouse_look = true;
                 SDL_SetRelativeMouseMode(SDL_TRUE);
@@ -1157,6 +1175,7 @@ int main(int argc, char **argv) {
         glUniform1i(su_lightmap, 1);
         glUniform4fv(su_ambient, 1, pak.ambient);
         glUniform1f(su_exposure, exposure);
+        glUniform1i(su_fullbright, fullbright ? 1 : 0);
         int nl = (int)(pak.lights.size() < 4 ? pak.lights.size() : 4);
         glUniform1i(su_lcount, nl);
         for (int i = 0; i < nl; i++) {
@@ -1218,6 +1237,7 @@ int main(int argc, char **argv) {
             glUseProgram(prog_skin);
             glUniform4fv(ku_ambient, 1, pak.ambient);
             glUniform1f(ku_exposure, exposure);
+            glUniform1i(ku_fullbright, fullbright ? 1 : 0);
             glUniform1i(ku_has_lm2, 0);
             {
                 int knl = (int)(pak.lights.size() < 4 ? pak.lights.size() : 4);
