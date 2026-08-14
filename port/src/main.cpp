@@ -420,6 +420,7 @@ int main(int argc, char **argv) {
     bool fullscreen = false, free_cam = false, no_audio = false;
     const char *force_anim = nullptr;
     float auto_walk = 0.0f;   // debug: drive the stick right for N seconds
+    bool backtrack = false;   // test: walk away from the forward exit
     bool auto_attack = false; // debug: swing continuously
     bool skip_menu = false;
     float start_x = 1e30f;   // debug: override the spawn
@@ -450,6 +451,7 @@ int main(int argc, char **argv) {
         else if (!std::strcmp(argv[i], "--anim") && i + 1 < argc) force_anim = argv[++i];
         else if (!std::strcmp(argv[i], "--auto-walk") && i + 1 < argc) auto_walk = (float)atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--auto-attack")) auto_attack = true;
+        else if (!std::strcmp(argv[i], "--backtrack")) backtrack = true;
         else if (!std::strcmp(argv[i], "--no-menu")) skip_menu = true;
         else if (!std::strcmp(argv[i], "--auto-start") && i + 1 < argc) auto_start = (float)atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--start-x") && i + 1 < argc) start_x = (float)atof(argv[++i]);
@@ -1089,6 +1091,8 @@ int main(int argc, char **argv) {
             }
         }
         if (auto_walk > 0.0f && elapsed < auto_walk) axis = ps.facing;
+        // walk back out the way we came in, to reach the entrance trigger
+        if (backtrack && !in_menu && !in_cinematic) axis = -forward_dir;
         if (auto_attack && !in_menu && std::fmod(elapsed, 0.6f) < 0.02f)
             attack_pressed = true;
         axis = std::fmax(-1.0f, std::fmin(1.0f, axis));
@@ -1330,13 +1334,22 @@ int main(int argc, char **argv) {
                 start_x = 1e30f;          // spawn where the next level says
                 load_level(next);
             } else {
-                SDL_Log("RUN COMPLETE: %s -> title at %.1fs, %d will power",
+                // Every level from 2 on also has a "MainMenu" trigger back at
+                // the entrance, so leaving for the menu is not the same thing
+                // as finishing. GameController.LoadScene only ever raises the
+                // ending flag when the level being left is Level5.
+                bool won = (level_name == "level5");
+                SDL_Log("%s: %s -> title at %.1fs, %d will power",
+                        won ? "RUN COMPLETE" : "QUIT TO TITLE",
                         level_name.c_str(), elapsed, ps.will_power);
-                if (bot) bot_finishing = true;   // stay for the ending video
-                in_menu = true;           // the run ends back at the title
+                // --backtrack is one-shot: leaving the level is the whole test,
+                // and level0/level1 have no entrance trigger to walk back to,
+                // so a restarting bot would just lean on a wall until timeout.
+                if (bot && (won || backtrack)) bot_finishing = true;
+                in_menu = true;           // either way we are back at the title
                 menu_time = 0.0f;
                 if (music_voice >= 0) mixer.stop(music_voice);
-                if (have_video) {
+                if (won && have_video) {
                     SDL_Log("VIDEO end");
                     player_video.start(videos.find("end"), mixer, 0.9f * master_volume);
                 }

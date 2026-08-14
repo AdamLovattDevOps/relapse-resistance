@@ -9,8 +9,11 @@ Scenarios:
             assertions, and a screenshot per level
   melee     level 5 with fists only, so tough enemies survive a hit and scream
   pacifist  a bot that never attacks, to exercise dying and restarting
+  backtrack walks back out of a level, which must return to the title without
+            counting as having finished the game
 
-  tools/e2e_test.py [full|melee|pacifist|all] [--target linux|appimage|windows|android]
+  tools/e2e_test.py [full|melee|pacifist|backtrack|all]
+                    [--target linux|appimage|windows|android]
 
 The same assertions run against every platform we ship, so a port is not
 "done" until this suite passes on it. --target windows runs the cross-compiled
@@ -64,7 +67,11 @@ class AndroidRunner:
     ADB = os.path.expanduser("~/android/sdk/platform-tools/adb")
     PKG = "com.shadygames.relapse.port"
     ACTIVITY = PKG + "/org.libsdl.app.RelapseActivity"
-    REMOTE_SHOTS = "/sdcard/Android/data/" + PKG + "/files/shots"
+    # scoped storage keeps even adb out of /sdcard/Android/data on modern
+    # Android, so screenshots go in the app's own sandbox and come back out
+    # through run-as, which works because the test APK is debuggable.
+    SHOT_SUBDIR = "files/shots"
+    REMOTE_SHOTS = "/data/data/" + PKG + "/" + SHOT_SUBDIR
 
     def _adb(self, *args, **kw):
         return subprocess.run([self.ADB] + list(args), capture_output=True,
@@ -73,7 +80,8 @@ class AndroidRunner:
     def run(self, args, budget):
         args = args + ["--no-audio"]
         self._adb("shell", "am", "force-stop", self.PKG)
-        self._adb("shell", "mkdir", "-p", self.REMOTE_SHOTS)
+        self._adb("shell", "run-as", self.PKG, "rm", "-rf", self.SHOT_SUBDIR)
+        self._adb("shell", "run-as", self.PKG, "mkdir", "-p", self.SHOT_SUBDIR)
         self._adb("logcat", "-c")
         self._adb("shell", "am", "start", "-n", self.ACTIVITY, "--es", "args",
                   "'" + " ".join(args) + "'")
@@ -99,12 +107,17 @@ class AndroidRunner:
         for f in os.listdir(local_dir):
             if f.endswith(".ppm"):
                 os.unlink(os.path.join(local_dir, f))
-        self._adb("pull", self.REMOTE_SHOTS, local_dir + "/pulled")
-        pulled = os.path.join(local_dir, "pulled")
-        if os.path.isdir(pulled):
-            for f in os.listdir(pulled):
-                if f.endswith(".ppm"):
-                    os.rename(os.path.join(pulled, f), os.path.join(local_dir, f))
+        listing = self._adb("shell", "run-as", self.PKG, "ls",
+                            self.SHOT_SUBDIR).stdout.split()
+        for name in listing:
+            if not name.endswith(".ppm"):
+                continue
+            blob = subprocess.run(
+                [self.ADB, "exec-out", "run-as", self.PKG, "cat",
+                 self.SHOT_SUBDIR + "/" + name], capture_output=True)
+            if blob.returncode == 0 and blob.stdout:
+                with open(os.path.join(local_dir, name), "wb") as fh:
+                    fh.write(blob.stdout)
         return local_dir
 
 
@@ -297,6 +310,39 @@ def scenario_melee(r):
     return log
 
 
+def scenario_backtrack(r):
+    """Walk back out the way you came in.
+
+    Levels 2-4 carry a second exit trigger at the entrance whose scene is
+    "MainMenu", so backtracking must drop you at the title with no credit for
+    finishing. GameController.LoadScene only raises the ending flag when the
+    level being left is Level5 - and level 5 is the positive control here,
+    since its only exit is that MainMenu one and reaching it really is the end.
+    """
+    print("\n=== backtracking out of a level must not end the game ===")
+    for lvl in ("level2", "level3", "level4"):
+        budget = 60
+        code, log = run(["--bot", "--backtrack", "--no-menu", "--level", lvl,
+                         "--max-time", str(budget)], budget)
+        r.check(f"{lvl}: process exited cleanly", code == 0, f"exit {code}")
+        r.check(f"{lvl}: reached the entrance trigger",
+                f"QUIT TO TITLE: {lvl}" in log)
+        r.check(f"{lvl}: not counted as finishing the game",
+                "RUN COMPLETE" not in log)
+        r.check(f"{lvl}: ending video did not play", "VIDEO end" not in log)
+        # the run must stop at the trigger, not restart and lean on a wall
+        r.check(f"{lvl}: stopped at the title rather than replaying",
+                "BOT: TIMEOUT" not in log and log.count("LEVEL ") == 1)
+
+    budget = 60
+    code, log = run(["--bot", "--backtrack", "--no-menu", "--level", "level5",
+                     "--max-time", str(budget)], budget)
+    r.check("level5: leaving really does finish the game",
+            "RUN COMPLETE: level5" in log)
+    r.check("level5: ending video played", "VIDEO end" in log)
+    return log
+
+
 def scenario_pacifist(r):
     """Never attack, on the level with doctors. Patients only do 1.25 * 0.30
     per hit, so level 1 is survivable unarmed; level 5's doctors do 0.60 and
@@ -336,6 +382,8 @@ def main():
         scenario_melee(r)
     if which in ("all", "pacifist"):
         scenario_pacifist(r)
+    if which in ("all", "backtrack"):
+        scenario_backtrack(r)
     print(f"\n{r.passed} passed, {r.failed} failed")
     return 1 if r.failed else 0
 

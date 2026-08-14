@@ -3,7 +3,10 @@
 #pragma once
 
 #include <SDL2/SDL.h>
-#if defined(__ANDROID__) || defined(SDL_VIDEO_OPENGL_ES2)
+// Android is the only target we ship on GLES. Do not test SDL_VIDEO_OPENGL_ES2
+// here: SDL's Windows build defines it too, for its optional ANGLE path, and
+// mingw has no GLES headers to satisfy the include.
+#if defined(__ANDROID__)
 #define RR_GLES 1
 #include <SDL2/SDL_opengles2.h>
 #else
