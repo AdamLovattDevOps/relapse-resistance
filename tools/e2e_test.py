@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""End-to-end tests: play the game with the built-in bot and assert the run.
+
+The bot is a player, not a fast-forward. It runs at real time and taps no
+faster than a person can, so a pass means a person can do the same thing.
+
+Scenarios:
+  full      title -> all six levels -> ending video, with audio/video/pickup
+            assertions, and a screenshot per level
+  melee     level 5 with fists only, so tough enemies survive a hit and scream
+  pacifist  a bot that never attacks, to exercise dying and restarting
+
+  tools/e2e_test.py [full|melee|pacifist|all]
+"""
+import os
+import re
+import subprocess
+import sys
+
+PORT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "port")
+SHOTS = "/tmp/relapse-e2e"
+
+
+class Report:
+    def __init__(self):
+        self.passed = 0
+        self.failed = 0
+
+    def check(self, desc, ok, detail=""):
+        if ok:
+            self.passed += 1
+            print(f"  PASS  {desc}")
+        else:
+            self.failed += 1
+            print(f"  FAIL  {desc}{(' - ' + detail) if detail else ''}")
+        return ok
+
+
+def run(args, budget):
+    """Run the game and return its log."""
+    cmd = ["./relapse"] + args + ["--no-audio", "--width", "640", "--height", "480"]
+    p = subprocess.run(cmd, cwd=PORT, capture_output=True, text=True,
+                       timeout=budget + 90)
+    return p.returncode, p.stdout + p.stderr
+
+
+def sfx_times(log):
+    """[(name, line index)] for every sound that started."""
+    out = []
+    for i, line in enumerate(log.splitlines()):
+        m = re.search(r"SFX (\S+)", line)
+        if m:
+            out.append((m.group(1), i))
+    return out
+
+
+def line_of(log, pattern):
+    for i, line in enumerate(log.splitlines()):
+        if re.search(pattern, line):
+            return i
+    return None
+
+
+def scenario_full(r):
+    print("\n=== full playthrough (real time, human input rates) ===")
+    os.makedirs(SHOTS, exist_ok=True)
+    for f in os.listdir(SHOTS):
+        if f.endswith(".ppm"):
+            os.unlink(os.path.join(SHOTS, f))
+
+    budget = 600
+    code, log = run(["--bot", "--log-audio", "--max-time", str(budget),
+                     "--shot-each", SHOTS], budget)
+
+    r.check("process exited cleanly", code == 0, f"exit {code}")
+    r.check("no timeout", "BOT: TIMEOUT" not in log)
+
+    # --- every level, in the order the game chains them
+    loads = re.findall(r"LEVEL (level\d) at ([\d.]+)s", log)
+    seen = [n for n, _ in loads]
+    for lvl in ("level0", "level1", "level2", "level3", "level4", "level5"):
+        r.check(f"reached {lvl}", lvl in seen)
+    r.check("completed the game", "RUN COMPLETE" in log)
+
+    # a level cleared in seconds was walked out of backwards
+    ev = [(n, float(t)) for n, t in loads]
+    end = re.search(r"RUN COMPLETE: level\d -> title at ([\d.]+)s", log)
+    if end:
+        ev.append(("END", float(end.group(1))))
+    start = next((i for i, (n, _) in enumerate(ev) if n == "level0"), 0)
+    ev = ev[start:]
+    quick = [f"{ev[i][0]}={ev[i+1][1]-ev[i][1]:.0f}s"
+             for i in range(len(ev) - 1) if ev[i + 1][1] - ev[i][1] < 8.0]
+    r.check("no level cleared suspiciously fast", not quick, ",".join(quick))
+
+    # --- cutscenes
+    r.check("splash video played", "VIDEO shadysplash" in log)
+    r.check("intro cinematic not skipped", "cinematic skipped" not in log)
+    r.check("ending video played", "VIDEO end" in log)
+    r.check("waited for the ending", "BOT: ending watched" in log)
+
+    # --- music, in the right place: each level's track starts after it loads
+    sfx = sfx_times(log)
+    names = [n for n, _ in sfx]
+    r.check("menu music played", "menu-music-loop" in names)
+    r.check("PLAY select sound", "select1" in names)
+    expected_music = {"level0": "ambience", "level1": "level1", "level2": "level2",
+                      "level3": "level3", "level4": "level2", "level5": "level3"}
+    for lvl, track in expected_music.items():
+        li = line_of(log, rf"LEVEL {lvl} at")
+        ok = li is not None and any(n == track and abs(i - li) <= 3 for n, i in sfx)
+        r.check(f"{lvl} plays '{track}'", ok)
+
+    # --- combat and movement sounds
+    r.check("footsteps (both feet)",
+            "em-walk-left-step" in names and "em-walk-right-step" in names)
+    r.check("jump sound", "jump" in names)
+    r.check("jumped at least once", "JUMP" in log)
+    r.check("punches", any(n.startswith("punch") for n in names))
+    r.check("enemies died", any(n.startswith("death-") for n in names))
+
+    # --- weapon pickup, and the gun actually used afterwards
+    pickup = line_of(log, r"PICKUP 9mm")
+    r.check("picked up the 9mm", pickup is not None)
+    if pickup is not None:
+        r.check("holster sound on pickup",
+                any(n == "small-gun-holster" and abs(i - pickup) <= 3 for n, i in sfx))
+        r.check("9mm fired after pickup",
+                any(n == "9mm-single" and i > pickup for n, i in sfx))
+        m = re.search(r"PICKUP 9mm at (\d+) will power", log)
+        r.check("9mm dropped at 400+ will power",
+                m is not None and int(m.group(1)) >= 400,
+                m.group(1) if m else "")
+
+    # --- frames
+    shots = sorted(f for f in os.listdir(SHOTS) if f.endswith(".ppm"))
+    r.check(f"screenshot per level (got {len(shots)})", len(shots) >= 6)
+    try:
+        import statistics
+        from PIL import Image
+        bad = []
+        for f in shots:
+            m = statistics.mean(
+                Image.open(os.path.join(SHOTS, f)).convert("L").get_flattened_data())
+            if m < 6 or m > 230:
+                bad.append(f"{f}={m:.0f}")
+        r.check("no black or blown-out frames", not bad, ",".join(bad))
+    except ImportError:
+        pass
+
+    if end:
+        print(f"\n  finished in {end.group(1)}s")
+    return log
+
+
+def scenario_melee(r):
+    """Level 5 with fists only. Doctors there have 1.5 health against a 1.25
+    fist, so they must survive a hit and scream - the only place that sound
+    can occur, since every other enemy dies in one punch."""
+    print("\n=== melee on level 5 (fists only, tough enemies must scream) ===")
+    budget = 90
+    code, log = run(["--bot", "--no-menu", "--level", "level5", "--log-audio",
+                     "--max-time", str(budget)], budget)
+    names = [n for n, _ in sfx_times(log)]
+    r.check("process exited cleanly", code == 0, f"exit {code}")
+    r.check("landed punches", any(n.startswith("punch") for n in names))
+    r.check("tough enemies survived a hit and screamed",
+            any(n.startswith("scream") for n in names))
+    r.check("enemies died", any(n.startswith("death-") for n in names))
+    return log
+
+
+def scenario_pacifist(r):
+    """Never attack, on the level with doctors. Patients only do 1.25 * 0.30
+    per hit, so level 1 is survivable unarmed; level 5's doctors do 0.60 and
+    swing three times per advance."""
+    print("\n=== pacifist on level 5 (never attacks, must die and restart) ===")
+    budget = 150
+    code, log = run(["--pacifist", "--no-menu", "--level", "level5",
+                     "--log-audio", "--max-time", str(budget)], budget)
+    r.check("process exited cleanly", code == 0, f"exit {code}")
+    r.check("player died", "PLAYER DIED" in log)
+    r.check("restarted after dying", "BOT: died, restarting" in log)
+    names = [n for n, _ in sfx_times(log)]
+    r.check("took damage audibly", "hit-miss" in names or
+            any(n.startswith("scream") for n in names))
+    deaths = log.count("PLAYER DIED")
+    print(f"\n  died {deaths} time(s) without fighting back")
+    return log
+
+
+def main():
+    which = sys.argv[1] if len(sys.argv) > 1 else "all"
+    r = Report()
+    if which in ("all", "full"):
+        scenario_full(r)
+    if which in ("all", "melee"):
+        scenario_melee(r)
+    if which in ("all", "pacifist"):
+        scenario_pacifist(r)
+    print(f"\n{r.passed} passed, {r.failed} failed")
+    return 1 if r.failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

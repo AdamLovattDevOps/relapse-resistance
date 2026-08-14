@@ -113,7 +113,7 @@ struct GameRules {
     int rifle_at = 1200;
 };
 
-static void spawn_enemies(const EnemySpawn &s, const EnemyTuning &t, Rng &rng,
+static void spawn_enemies(const EnemySpawn &s, const EnemyTuning tuning[3], Rng &rng,
                           std::vector<Enemy> &out, float player_x) {
     out.clear();
     if (s.max_count <= 0 || s.max_x <= s.min_x) return;
@@ -135,7 +135,7 @@ static void spawn_enemies(const EnemySpawn &s, const EnemyTuning &t, Rng &rng,
         for (int guard = 0; guard < 8 && std::fabs(x - player_x) < 9.0f; guard++)
             x = rng.range(s.min_x, s.max_x);
         e.pos = {x, 0.0f, s.z_plane};
-        e.health = t.max_health;
+        e.health = tuning[e.type < 3 ? e.type : 0].max_health;
         e.state = MS_INITIAL;
         e.anim_time = rng.unit() * 2.0f;
         out.push_back(e);

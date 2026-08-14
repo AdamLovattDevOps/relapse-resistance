@@ -105,6 +105,7 @@ struct Voice {
 
 struct Mixer {
     SDL_AudioDeviceID device = 0;
+    bool log_plays = false;      // --log-audio: name every sound as it starts
     std::vector<Voice> voices;
     SDL_mutex *lock = nullptr;
 
@@ -150,6 +151,8 @@ struct Mixer {
     }
 
     int play(const Sound *s, float volume = 1.0f, bool loop = false) {
+        if (s && log_plays)
+            SDL_Log("SFX %s%s vol=%.2f", s->name.c_str(), loop ? " (loop)" : "", volume);
         if (!s || !device) return -1;
         SDL_LockMutex(lock);
         int slot = -1;

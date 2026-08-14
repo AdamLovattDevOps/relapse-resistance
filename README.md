@@ -115,20 +115,28 @@ Debug flags: `--free-cam`, `--anim <clip>`, `--auto-walk <s>`, `--auto-attack`,
 
 ## Automated end-to-end test
 
-    tools/e2e_test.sh
+    tools/e2e_test.py [full|melee|pacifist|all]
 
-Plays the game from the title screen to the end with the built-in bot and
-asserts the run. The bot is a *player*, not a fast-forward: it runs at real
-time and taps no faster than a person can (attacks rate limited to about three
-a second, direction simply held), so a pass means a person can finish the game.
-Takes about four minutes.
+Plays the game with the built-in bot and asserts what actually happened. The
+bot is a *player*, not a fast-forward: it runs at real time and taps no faster
+than a person can (attacks about three a second, direction held, a jump or two
+per level), so a pass means a person can do the same. There is deliberately no
+way to speed the simulation up. About six minutes for all three scenarios.
 
-It asserts: no crash, all six levels reached, the run completes, at most three
-deaths, the intro cinematic was not skipped, no level was cleared suspiciously
-fast (which catches walking backwards out of a level), a screenshot per level,
-and that none of those frames is black or blown out.
+- **full** - title screen through all six levels to the ending video. Asserts
+  no crash, every level reached, completion, no level cleared suspiciously fast
+  (which catches walking backwards out of one), the splash and ending videos,
+  the intro cinematic not being skipped, the right music track on each level,
+  footsteps, jumps, punches, deaths, the 9mm dropping at 400+ will power with
+  its holster sound and being fired afterwards, a screenshot per level, and
+  that none of those frames is black or blown out.
+- **melee** - level 5 with fists only. Doctors have 1.5 health against a 1.25
+  fist, so they must survive a hit and scream; everything else dies in one
+  punch, so this is the only place that sound can be proven.
+- **pacifist** - never attacks, on level 5. Must die and restart.
 
-Bot flags: `--bot`, `--max-time <s>`, `--shot-each <dir>`.
+Bot flags: `--bot`, `--pacifist`, `--log-audio`, `--max-time <s>`,
+`--shot-each <dir>`.
 
 ## Asset pipeline
 

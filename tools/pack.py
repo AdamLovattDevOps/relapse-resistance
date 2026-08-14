@@ -18,7 +18,7 @@ import sys
 from PIL import Image
 
 MAGIC = b"RRPK"
-VERSION = 11
+VERSION = 12
 NAME_LEN = 64
 
 
@@ -313,12 +313,15 @@ def main(assets_dir, meshes_dir, level, out_path):
              "doctorFrequency": 0.0, "minEnemyCount": 0, "maxEnemyCount": 0,
              "spawnMinX": 0.0, "spawnMaxX": 0.0, "zPlane": -6.0}
     exits = []          # levels 2-5 have one at each end
-    # EnemyController + the enemy prefab's ActorController, per level
-    ai = {"playerSpotDistance": 4.0, "playerSpottedDelay": 0.5,
-          "playerAttackDistance": 1.15, "maxRetreatTime": 1.0,
-          "attacksPerAdvance": 1}
-    enemy_actor = {"maxWalkVelocity": 1.5, "maxHealth": 1.5,
-                   "weaponDamageModifier": 0.6}
+    # Each level carries three enemy prefabs - patient, doctor, orderly - each
+    # with its own EnemyController and ActorController. Pair them by GameObject
+    # and key on EnemyController.enemyType (0 patient, 1 doctor, 2 orderly).
+    default_ai = {"playerSpotDistance": 4.0, "playerSpottedDelay": 0.5,
+                  "playerAttackDistance": 1.15, "maxRetreatTime": 1.0,
+                  "attacksPerAdvance": 1, "maxWalkVelocity": 1.5,
+                  "maxHealth": 1.2, "weaponDamageModifier": 0.45}
+    per_type = {0: dict(default_ai), 1: dict(default_ai), 2: dict(default_ai)}
+    actor_by_go, ctrl_by_go = {}, {}
     if os.path.exists(mb_path):
         for b in mb.get(level, {}).get("behaviours", []):
             fields = b.get("fields") or {}
@@ -327,20 +330,30 @@ def main(assets_dir, meshes_dir, level, out_path):
                     if k in fields:
                         enemy[k] = fields[k]
             elif b.get("script_class") == "EnemyController":
-                for k in ai:
-                    if k in fields:
-                        ai[k] = fields[k]
+                ctrl_by_go[b["game_object"][1]] = fields
             elif (b.get("script_class") == "ActorController"
                   and fields.get("attackTagFilter") == "Player"):
-                for k in enemy_actor:
-                    if k in fields:
-                        enemy_actor[k] = fields[k]
+                actor_by_go[b["game_object"][1]] = fields
             elif b.get("script_class") == "LevelExitTrigger":
                 tp = tr_of_go.get(b["game_object"][1])
                 w = world.get(tp)
                 if w:
                     exits.append(((w[12], w[13], w[14]),
                                   fields.get("nextSceneName", "")))
+
+    for gp, ctrl in ctrl_by_go.items():
+        t = int(ctrl.get("enemyType", 0))
+        if t not in per_type:
+            continue
+        for k in ("playerSpotDistance", "playerSpottedDelay", "playerAttackDistance",
+                  "maxRetreatTime", "attacksPerAdvance"):
+            if k in ctrl:
+                per_type[t][k] = ctrl[k]
+        act = actor_by_go.get(gp)
+        if act:
+            for k in ("maxWalkVelocity", "maxHealth", "weaponDamageModifier"):
+                if k in act:
+                    per_type[t][k] = act[k]
 
     # Scene lighting for the surfaces that are NOT lightmapped: those use
     # Normal-Diffuse / Normal-VertexLit, i.e. real Lambert from the scene's
@@ -470,12 +483,13 @@ def main(assets_dir, meshes_dir, level, out_path):
         f.write(struct.pack("<I", len(lights)))
         for L in lights:
             f.write(struct.pack("<11fi", *L[:11], int(L[11])))
-        f.write(struct.pack("<4fi3f",
-                            ai["playerSpotDistance"], ai["playerSpottedDelay"],
-                            ai["playerAttackDistance"], ai["maxRetreatTime"],
-                            int(ai["attacksPerAdvance"]),
-                            enemy_actor["maxWalkVelocity"], enemy_actor["maxHealth"],
-                            enemy_actor["weaponDamageModifier"]))
+        for t in (0, 1, 2):
+            a = per_type[t]
+            f.write(struct.pack("<4fi3f",
+                                a["playerSpotDistance"], a["playerSpottedDelay"],
+                                a["playerAttackDistance"], a["maxRetreatTime"],
+                                int(a["attacksPerAdvance"]), a["maxWalkVelocity"],
+                                a["maxHealth"], a["weaponDamageModifier"]))
         count = len(cine_samples) // 9
         f.write(struct.pack("<2I", cine_rate, count))
         if count:
@@ -497,6 +511,10 @@ def main(assets_dir, meshes_dir, level, out_path):
           f"freq p/o/d {enemy['patientFrequency']}/{enemy['orderlyFrequency']}/{enemy['doctorFrequency']}")
     for pos, scene in exits:
         print(f"  exit      x={pos[0]:7.2f} -> {scene!r}")
+    for t, label in ((0, "patient"), (1, "doctor"), (2, "orderly")):
+        a = per_type[t]
+        print(f"  enemy {label:8} hp={a['maxHealth']:.2f} dmg={a['weaponDamageModifier']:.2f} "
+              f"spot={a['playerSpotDistance']:.1f} attacks/advance={int(a['attacksPerAdvance'])}")
     kinds = {0: "spot", 1: "directional", 2: "point"}
     print(f"  lighting  ambient {[round(a,2) for a in ambient[:3]]}, "
           f"{len(lights)} lights " +
@@ -505,11 +523,6 @@ def main(assets_dir, meshes_dir, level, out_path):
         print(f"  cinematic {len(cine_samples)//9} samples @ {cine_rate} Hz "
               f"({len(cine_samples)/9/cine_rate:.1f}s), door {door_name!r} "
               f"{door_angle:.0f}deg after {door_delay:.0f}s")
-    print(f"  enemy ai  spot={ai['playerSpotDistance']} delay={ai['playerSpottedDelay']} "
-          f"attack={ai['playerAttackDistance']} retreat={ai['maxRetreatTime']} "
-          f"per_advance={ai['attacksPerAdvance']}  "
-          f"speed={enemy_actor['maxWalkVelocity']} hp={enemy_actor['maxHealth']} "
-          f"dmg={enemy_actor['weaponDamageModifier']}")
 
 
 if __name__ == "__main__":

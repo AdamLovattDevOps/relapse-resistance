@@ -73,7 +73,7 @@ struct Pak {
     std::vector<SceneLight> lights;
     struct LevelExit { Vec3 pos; std::string scene; };
     std::vector<LevelExit> exits;
-    EnemyTuning tuning;
+    EnemyTuning tuning[3];      // patient, doctor, orderly
     // IntroCinematic: baked camera table (position, look-at, up per sample)
     std::vector<float> cine;
     uint32_t cine_rate = 30;
@@ -114,7 +114,7 @@ static bool load_pak(const char *path, Pak &out) {
     c.read_bytes(magic, 4);
     if (std::memcmp(magic, "RRPK", 4) != 0) { SDL_Log("%s: bad magic", path); return false; }
     uint32_t version = c.read<uint32_t>();
-    if (version != 11) { SDL_Log("%s: unsupported version %u", path, version); return false; }
+    if (version != 12) { SDL_Log("%s: unsupported version %u", path, version); return false; }
 
     uint32_t n = c.read<uint32_t>();
     out.textures.resize(n);
@@ -194,14 +194,16 @@ static bool load_pak(const char *path, Pak &out) {
         L.range = c.read<float>();
         L.type = c.read<int32_t>();
     }
-    out.tuning.spot_distance = c.read<float>();
-    out.tuning.spotted_delay = c.read<float>();
-    out.tuning.attack_distance = c.read<float>();
-    out.tuning.max_retreat_time = c.read<float>();
-    out.tuning.attacks_per_advance = c.read<int32_t>();
-    out.tuning.walk_speed = c.read<float>();
-    out.tuning.max_health = c.read<float>();
-    out.tuning.damage_modifier = c.read<float>();
+    for (int t = 0; t < 3; t++) {
+        out.tuning[t].spot_distance = c.read<float>();
+        out.tuning[t].spotted_delay = c.read<float>();
+        out.tuning[t].attack_distance = c.read<float>();
+        out.tuning[t].max_retreat_time = c.read<float>();
+        out.tuning[t].attacks_per_advance = c.read<int32_t>();
+        out.tuning[t].walk_speed = c.read<float>();
+        out.tuning[t].max_health = c.read<float>();
+        out.tuning[t].damage_modifier = c.read<float>();
+    }
     out.cine_rate = c.read<uint32_t>();
     uint32_t cine_count = c.read<uint32_t>();
     out.cine.resize((size_t)cine_count * 9);
@@ -425,6 +427,8 @@ int main(int argc, char **argv) {
     bool skip_menu = false;
     float start_x = 1e30f;   // debug: override the spawn
     bool bot = false;        // --bot: play the game automatically
+    bool pacifist = false;   // --pacifist: bot never attacks, to test dying
+    bool log_audio = false;  // --log-audio: name every sound as it plays
     float max_time = 0.0f;   // --max-time: give up after N seconds
     const char *shot_dir = nullptr;  // --shot-each: one screenshot per level
     float auto_start = 0.0f; // debug: press PLAY automatically after N seconds
@@ -453,6 +457,8 @@ int main(int argc, char **argv) {
         else if (!std::strcmp(argv[i], "--auto-start") && i + 1 < argc) auto_start = (float)atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--start-x") && i + 1 < argc) start_x = (float)atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--bot")) bot = true;
+        else if (!std::strcmp(argv[i], "--pacifist")) { bot = true; pacifist = true; }
+        else if (!std::strcmp(argv[i], "--log-audio")) log_audio = true;
         else if (!std::strcmp(argv[i], "--max-time") && i + 1 < argc) max_time = (float)atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--shot-each") && i + 1 < argc) shot_dir = argv[++i];
         else if (!std::strcmp(argv[i], "--width") && i + 1 < argc) width = atoi(argv[++i]);
@@ -500,6 +506,7 @@ int main(int argc, char **argv) {
     VideoPlayer player_video;
 
     Mixer mixer;
+    mixer.log_plays = log_audio;
     if (have_game && !no_audio) mixer.init(game.rate);
 
     PlayerAsset player;
@@ -584,12 +591,15 @@ int main(int argc, char **argv) {
     float forward_dir = 1.0f;     // which way this level progresses
     float level_shot_at = -1.0f;  // when to grab this level's screenshot
     std::string level_shot_name;
+    bool bot_finishing = false;
+    float bot_finish_at = 0.0f;
     int bot_deaths = 0;
     float bot_death_timer = 0.0f;
     // The bot must not out-press a human: taps are rate limited to roughly
     // what a finger or key can manage, and direction is simply held.
     float bot_attack_cooldown = 0.0f;
     float bot_tap_cooldown = 0.0f;
+    float bot_jump_timer = 0.0f;
     // RoomZeroAnimator: the cell's light flickers and the TV screen pulses
     struct RoomZero {
         int room = -1, lights = -1, tv = -1;
@@ -709,8 +719,10 @@ int main(int argc, char **argv) {
     if (skip_menu) in_menu = false;
     if (!load_level(level_name)) return 1;
     // the original opens on the Shady Games splash, then the title screen
-    if (have_video && in_menu)
+    if (have_video && in_menu) {
+        SDL_Log("VIDEO shadysplash");
         player_video.start(videos.find("shadysplash"), mixer, 0.9f * master_volume);
+    }
     if (have_game && in_menu && !player_video.playing()) {
         if (music_voice >= 0) mixer.stop(music_voice);
         music_voice = mixer.play(game.sound("menu-music-loop"), 0.7f * master_volume, true);
@@ -912,7 +924,14 @@ int main(int argc, char **argv) {
         }
 
         // --bot: decide intent before the video/menu/restart handlers read it
-        if (bot) {
+        if (bot && bot_finishing) {
+            // the run is over: let the ending video play out, then stop
+            if (!player_video.playing() && elapsed > bot_finish_at) {
+                SDL_Log("BOT: ending watched, stopping");
+                running = false;
+            }
+            if (bot_finish_at <= 0.0f) bot_finish_at = elapsed + 3.0f;
+        } else if (bot) {
             bot_attack_cooldown -= dt;
             bot_tap_cooldown -= dt;
             if (player_video.playing() || in_menu) {
@@ -928,8 +947,8 @@ int main(int argc, char **argv) {
                     restart = true;
                     SDL_Log("BOT: died, restarting (%d)", bot_deaths);
                 }
-            } else if (!in_cinematic && !walking_to_waypoint && !ps.attacking
-                       && bot_attack_cooldown <= 0.0f) {
+            } else if (!pacifist && !in_cinematic && !walking_to_waypoint
+                       && !ps.attacking && bot_attack_cooldown <= 0.0f) {
                 for (const auto &en : enemies) {
                     if (!en.alive || en.state == MS_DEAD) continue;
                     float d = (en.pos.x - ps.pos.x) * forward_dir;
@@ -1049,6 +1068,13 @@ int main(int argc, char **argv) {
         }
         if (bot && !in_menu && !in_cinematic && !walking_to_waypoint && !ps.dead) {
             axis = forward_dir;                       // always advance
+            // jumping does not help you win; it is here purely so the jump
+            // path and its sound get exercised a couple of times per level
+            bot_jump_timer += dt;
+            if (bot_jump_timer > 18.0f) {
+                bot_jump_timer = 0.0f;
+                jump_held = true;
+            }
         }
         if (auto_walk > 0.0f && elapsed < auto_walk) axis = ps.facing;
         if (auto_attack && !in_menu && std::fmod(elapsed, 0.6f) < 0.02f)
@@ -1105,6 +1131,7 @@ int main(int argc, char **argv) {
         if (jump_held && ps.grounded && !ps.dead) {
             ps.vertical_velocity = ps.jump_speed;
             ps.grounded = false;
+            SDL_Log("JUMP");
             if (have_game) mixer.play(game.sound("jump"), 0.6f);
         }
         if (!ps.grounded) {
@@ -1198,16 +1225,19 @@ int main(int argc, char **argv) {
         bool player_moving = std::fabs(ps.velocity_x) > 0.15f;
         for (auto &en : enemies) {
             if (!en.alive) continue;
-            bool landed = update_enemy(en, pak.tuning, rules, ps.pos.x,
+            const EnemyTuning &et = pak.tuning[en.type < 3 ? en.type : 0];
+            bool landed = update_enemy(en, et, rules, ps.pos.x,
                                        player_moving, ps.dead, dt);
             if (landed && !ps.dead) {
                 // enemy fists: 1.25 base damage scaled by weaponDamageModifier
-                ps.health -= 1.25f * pak.tuning.damage_modifier;
+                ps.health -= 1.25f * et.damage_modifier;
                 ps.hurt_flash = 0.35f;
                 if (have_game) mixer.play(game.sound("hit-miss"), 0.35f);
                 if (ps.health <= 0.0f) {
                     ps.health = 0.0f;
                     ps.dead = true;
+                    SDL_Log("PLAYER DIED at %.1fs in %s with %d will power",
+                            elapsed, level_name.c_str(), ps.will_power);
                     if (have_player) set_anim(player, ps, "Death", true);
                 }
             }
@@ -1219,6 +1249,8 @@ int main(int argc, char **argv) {
             if (std::fabs(drop.pos.x - ps.pos.x) < 0.9f) {
                 if (drop.weapon == 1) { has_handgun = true; ps.weapon = 1; }
                 else { has_rifle = true; ps.weapon = 2; }
+                SDL_Log("PICKUP %s at %d will power", drop.weapon == 1 ? "9mm" : "m16",
+                        ps.will_power);
                 drop.active = false;
                 if (have_game)
                     mixer.play(game.sound(drop.weapon == 1 ? "small-gun-holster"
@@ -1288,12 +1320,14 @@ int main(int argc, char **argv) {
             } else {
                 SDL_Log("RUN COMPLETE: %s -> title at %.1fs, %d will power",
                         level_name.c_str(), elapsed, ps.will_power);
-                if (bot) running = false;
+                if (bot) bot_finishing = true;   // stay for the ending video
                 in_menu = true;           // the run ends back at the title
                 menu_time = 0.0f;
                 if (music_voice >= 0) mixer.stop(music_voice);
-                if (have_video)
+                if (have_video) {
+                    SDL_Log("VIDEO end");
                     player_video.start(videos.find("end"), mixer, 0.9f * master_volume);
+                }
                 else if (have_game)
                     music_voice = mixer.play(game.sound("menu-music-loop"),
                                              0.7f * master_volume, true);
