@@ -61,6 +61,15 @@ struct Pak {
     Follow follow;
     EnemySpawn spawn;
     float level_min_x = -1e30f, level_max_x = 1e30f;
+    float ambient[4] = {0.2f, 0.2f, 0.2f, 1.0f};   // RenderSettings.m_AmbientLight
+    struct SceneLight {
+        float pos[3];
+        float dir[3];        // Unity lights shine along their local +Z
+        float color[3];
+        float intensity, range;
+        int type;            // 0 spot, 1 directional, 2 point
+    };
+    std::vector<SceneLight> lights;
     Vec3 exit_pos{};
     std::string next_scene;
     EnemyTuning tuning;
@@ -104,7 +113,7 @@ static bool load_pak(const char *path, Pak &out) {
     c.read_bytes(magic, 4);
     if (std::memcmp(magic, "RRPK", 4) != 0) { SDL_Log("%s: bad magic", path); return false; }
     uint32_t version = c.read<uint32_t>();
-    if (version != 8) { SDL_Log("%s: unsupported version %u", path, version); return false; }
+    if (version != 10) { SDL_Log("%s: unsupported version %u", path, version); return false; }
 
     uint32_t n = c.read<uint32_t>();
     out.textures.resize(n);
@@ -169,6 +178,17 @@ static bool load_pak(const char *path, Pak &out) {
     out.level_max_x = c.read<float>();
     out.exit_pos = {c.read<float>(), c.read<float>(), c.read<float>()};
     out.next_scene = c.read_name();
+    for (int i = 0; i < 4; i++) out.ambient[i] = c.read<float>();
+    uint32_t nlights = c.read<uint32_t>();
+    out.lights.resize(nlights);
+    for (auto &L : out.lights) {
+        for (int i = 0; i < 3; i++) L.pos[i] = c.read<float>();
+        for (int i = 0; i < 3; i++) L.dir[i] = c.read<float>();
+        for (int i = 0; i < 3; i++) L.color[i] = c.read<float>();
+        L.intensity = c.read<float>();
+        L.range = c.read<float>();
+        L.type = c.read<int32_t>();
+    }
     out.tuning.spot_distance = c.read<float>();
     out.tuning.spotted_delay = c.read<float>();
     out.tuning.attack_distance = c.read<float>();
@@ -222,10 +242,12 @@ uniform mat4 u_model;
 out vec3 v_normal;
 out vec2 v_uv;
 out vec2 v_uv1;
+out vec3 v_world;
 void main() {
     v_normal = mat3(u_model) * a_normal;
     v_uv = a_uv;
     v_uv1 = a_uv1;
+    v_world = (u_model * vec4(a_pos, 1.0)).xyz;
     gl_Position = u_viewproj * u_model * vec4(a_pos, 1.0);
 }
 )";
@@ -241,6 +263,8 @@ uniform mat4 u_model;
 uniform mat4 u_bones[24];
 out vec3 v_normal;
 out vec2 v_uv;
+out vec2 v_uv1;
+out vec3 v_world;
 void main() {
     mat4 skin = mat4(0.0);
     float total = 0.0;
@@ -253,7 +277,10 @@ void main() {
     if (total <= 0.0) skin = mat4(1.0); else skin /= total;
     v_normal = mat3(u_model) * mat3(skin) * a_normal;
     v_uv = a_uv;
-    gl_Position = u_viewproj * u_model * skin * vec4(a_pos, 1.0);
+    v_uv1 = a_uv;
+    vec4 world = u_model * skin * vec4(a_pos, 1.0);
+    v_world = world.xyz;
+    gl_Position = u_viewproj * world;
 }
 )";
 
@@ -265,11 +292,20 @@ static const char *LIT_FS = R"(#version 330 core
 in vec3 v_normal;
 in vec2 v_uv;
 in vec2 v_uv1;
+in vec3 v_world;
 uniform sampler2D u_tex;
 uniform sampler2D u_lightmap;
 uniform vec4 u_color;
 uniform int u_has_tex;
 uniform int u_has_lightmap;
+uniform vec4 u_ambient;
+uniform int u_light_count;
+uniform vec3 u_light_pos[4];
+uniform vec3 u_light_dir[4];
+uniform int u_light_type[4];
+uniform vec3 u_light_color[4];
+uniform float u_light_range[4];
+uniform float u_exposure;
 out vec4 frag;
 void main() {
     vec4 base = u_has_tex != 0 ? texture(u_tex, v_uv) : vec4(0.8, 0.8, 0.8, 1.0);
@@ -282,11 +318,28 @@ void main() {
         // orientation samples flat regions of the chart atlas and looks
         // uniformly lit.
         vec3 lm = texture(u_lightmap, vec2(v_uv1.x, 1.0 - v_uv1.y)).rgb;
-        frag = vec4(base.rgb * lm, base.a);
+        frag = vec4(base.rgb * lm * u_exposure, base.a);
     } else {
-        float lambert = 0.55 + 0.45 * clamp(dot(normalize(v_normal),
-                                                normalize(vec3(0.4, 1.0, 0.35))), 0.0, 1.0);
-        frag = vec4(base.rgb * lambert, base.a);
+        // Normal-Diffuse / Normal-VertexLit: RenderSettings ambient plus the
+        // scene's own lights, rather than an invented hemispheric term.
+        vec3 n = normalize(v_normal);
+        vec3 lit = u_ambient.rgb;
+        for (int i = 0; i < u_light_count; i++) {
+            vec3 L;
+            float atten = 1.0;
+            if (u_light_type[i] == 1) {
+                L = -normalize(u_light_dir[i]);       // directional: no falloff
+            } else {
+                vec3 d = u_light_pos[i] - v_world;
+                float dist = length(d);
+                L = d / max(dist, 0.0001);
+                atten = 1.0 / (1.0 + 25.0 * (dist * dist) /
+                               max(u_light_range[i] * u_light_range[i], 0.0001));
+                if (dist > u_light_range[i]) atten = 0.0;
+            }
+            lit += u_light_color[i] * max(dot(n, L), 0.0) * atten;
+        }
+        frag = vec4(base.rgb * lit * u_exposure, base.a);
     }
 }
 )";
@@ -362,7 +415,9 @@ int main(int argc, char **argv) {
     bool auto_attack = false; // debug: swing continuously
     bool skip_menu = false;
     float start_x = 1e30f;   // debug: override the spawn
+    float auto_start = 0.0f; // debug: press PLAY automatically after N seconds
     float master_volume = 1.0f;
+    float exposure = 1.0f;    // display calibration knob, not fidelity
 
     for (int i = 1; i < argc; i++) {
         if (!std::strcmp(argv[i], "--screenshot") && i + 1 < argc) shot_path = argv[++i];
@@ -373,10 +428,12 @@ int main(int argc, char **argv) {
         else if (!std::strcmp(argv[i], "--free-cam")) free_cam = true;
         else if (!std::strcmp(argv[i], "--no-audio")) no_audio = true;
         else if (!std::strcmp(argv[i], "--volume") && i + 1 < argc) master_volume = (float)atof(argv[++i]);
+        else if (!std::strcmp(argv[i], "--brightness") && i + 1 < argc) exposure = (float)atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--anim") && i + 1 < argc) force_anim = argv[++i];
         else if (!std::strcmp(argv[i], "--auto-walk") && i + 1 < argc) auto_walk = (float)atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--auto-attack")) auto_attack = true;
         else if (!std::strcmp(argv[i], "--no-menu")) skip_menu = true;
+        else if (!std::strcmp(argv[i], "--auto-start") && i + 1 < argc) auto_start = (float)atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--start-x") && i + 1 < argc) start_x = (float)atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--width") && i + 1 < argc) width = atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--height") && i + 1 < argc) height = atoi(argv[++i]);
@@ -503,6 +560,7 @@ int main(int argc, char **argv) {
     Vec3 waypoint{0.0f, 0.0f, -3.0f};
     float waypoint_speed = 2.0f;
     float door_angle = 270.0f;      // IntroCinematic resets the door to 270 deg
+    bool pad_skip_prev = false;
     int door_node = -1;
     Mat4 door_base = mat_identity();
 
@@ -587,12 +645,29 @@ int main(int argc, char **argv) {
     GLint su_has_tex = glGetUniformLocation(prog_static, "u_has_tex");
     GLint su_lightmap = glGetUniformLocation(prog_static, "u_lightmap");
     GLint su_has_lm = glGetUniformLocation(prog_static, "u_has_lightmap");
+    GLint su_ambient = glGetUniformLocation(prog_static, "u_ambient");
+    GLint su_lcount = glGetUniformLocation(prog_static, "u_light_count");
+    GLint su_lpos = glGetUniformLocation(prog_static, "u_light_pos");
+    GLint su_lcol = glGetUniformLocation(prog_static, "u_light_color");
+    GLint su_lrange = glGetUniformLocation(prog_static, "u_light_range");
+    GLint su_ldir = glGetUniformLocation(prog_static, "u_light_dir");
+    GLint su_ltype = glGetUniformLocation(prog_static, "u_light_type");
+    GLint su_exposure = glGetUniformLocation(prog_static, "u_exposure");
     GLint ku_viewproj = glGetUniformLocation(prog_skin, "u_viewproj");
     GLint ku_model = glGetUniformLocation(prog_skin, "u_model");
     GLint ku_color = glGetUniformLocation(prog_skin, "u_color");
     GLint ku_tex = glGetUniformLocation(prog_skin, "u_tex");
     GLint ku_has_tex = glGetUniformLocation(prog_skin, "u_has_tex");
     GLint ku_bones = glGetUniformLocation(prog_skin, "u_bones");
+    GLint ku_ambient = glGetUniformLocation(prog_skin, "u_ambient");
+    GLint ku_lcount = glGetUniformLocation(prog_skin, "u_light_count");
+    GLint ku_lpos = glGetUniformLocation(prog_skin, "u_light_pos");
+    GLint ku_lcol = glGetUniformLocation(prog_skin, "u_light_color");
+    GLint ku_lrange = glGetUniformLocation(prog_skin, "u_light_range");
+    GLint ku_ldir = glGetUniformLocation(prog_skin, "u_light_dir");
+    GLint ku_ltype = glGetUniformLocation(prog_skin, "u_light_type");
+    GLint ku_exposure = glGetUniformLocation(prog_skin, "u_exposure");
+    GLint ku_has_lm2 = glGetUniformLocation(prog_skin, "u_has_lightmap");
 
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_BLEND);
@@ -721,8 +796,14 @@ int main(int argc, char **argv) {
 
         if (in_cinematic) {
             cine_time += dt;
-            bool skip = start_pressed || attack_pressed ||
-                        (pad && SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_START));
+            // Only a deliberate, fresh press skips: level-triggered pad reads
+            // meant a button still held from the menu killed the cinematic
+            // immediately, and a short guard stops carried-over input too.
+            bool pad_skip_now = pad && SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_START);
+            bool pad_skip_edge = pad_skip_now && !pad_skip_prev;
+            pad_skip_prev = pad_skip_now;
+            bool skip = cine_time > 0.75f &&
+                        (start_pressed || attack_pressed || pad_skip_edge);
             // door swings from 270 toward doorOpenAngle once the delay elapses
             if (cine_time >= pak.door_delay) {
                 float target = pak.door_angle, delta = target - door_angle;
@@ -730,6 +811,9 @@ int main(int argc, char **argv) {
                 while (delta < -180.0f) delta += 360.0f;
                 door_angle += delta * std::fmin(1.0f, pak.door_damping * dt);
             }
+            if (skip)
+                SDL_Log("cinematic skipped at %.2fs (start=%d attack=%d)",
+                        cine_time, (int)start_pressed, (int)attack_pressed);
             if (cine_time >= pak.cine_duration() || skip) {
                 // hand over where the camera ended, facing its target
                 Vec3 p{}, aim{}, up{};
@@ -751,9 +835,11 @@ int main(int argc, char **argv) {
             bool pad_start = !player_video.playing() && pad &&
                              (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_A) ||
                                      SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_START));
+            bool auto_go = auto_start > 0.0f && elapsed >= auto_start;
             if (!player_video.playing() &&
-                (start_pressed || attack_pressed || pad_start ||
+                (auto_go || start_pressed || attack_pressed || pad_start ||
                  keys[SDL_SCANCODE_SPACE] || keys[SDL_SCANCODE_RETURN])) {
+                SDL_Log("PLAY pressed at %.1fs", elapsed);
                 in_menu = false;
                 ps.health = rules.player_max_health;
                 ps.will_power = 0;
@@ -1069,6 +1155,20 @@ int main(int argc, char **argv) {
         glUniformMatrix4fv(su_viewproj, 1, GL_FALSE, viewproj.m);
         glUniform1i(su_tex, 0);
         glUniform1i(su_lightmap, 1);
+        glUniform4fv(su_ambient, 1, pak.ambient);
+        glUniform1f(su_exposure, exposure);
+        int nl = (int)(pak.lights.size() < 4 ? pak.lights.size() : 4);
+        glUniform1i(su_lcount, nl);
+        for (int i = 0; i < nl; i++) {
+            float col[3] = {pak.lights[i].color[0] * pak.lights[i].intensity,
+                            pak.lights[i].color[1] * pak.lights[i].intensity,
+                            pak.lights[i].color[2] * pak.lights[i].intensity};
+            glUniform3fv(su_lpos + i, 1, pak.lights[i].pos);
+            glUniform3fv(su_ldir + i, 1, pak.lights[i].dir);
+            glUniform1i(su_ltype + i, pak.lights[i].type);
+            glUniform3fv(su_lcol + i, 1, col);
+            glUniform1f(su_lrange + i, pak.lights[i].range);
+        }
         for (size_t ni = 0; ni < pak.nodes.size(); ni++) {
             Node &nd = pak.nodes[ni];
             if (!nd.visible || nd.mesh < 0) continue;
@@ -1116,6 +1216,23 @@ int main(int argc, char **argv) {
             if (ps.hurt_flash > 0.0f) { tint[1] = 0.4f; tint[2] = 0.4f; }
 
             glUseProgram(prog_skin);
+            glUniform4fv(ku_ambient, 1, pak.ambient);
+            glUniform1f(ku_exposure, exposure);
+            glUniform1i(ku_has_lm2, 0);
+            {
+                int knl = (int)(pak.lights.size() < 4 ? pak.lights.size() : 4);
+                glUniform1i(ku_lcount, knl);
+                for (int i = 0; i < knl; i++) {
+                    float col[3] = {pak.lights[i].color[0] * pak.lights[i].intensity,
+                                    pak.lights[i].color[1] * pak.lights[i].intensity,
+                                    pak.lights[i].color[2] * pak.lights[i].intensity};
+                    glUniform3fv(ku_lpos + i, 1, pak.lights[i].pos);
+                    glUniform3fv(ku_ldir + i, 1, pak.lights[i].dir);
+                    glUniform1i(ku_ltype + i, pak.lights[i].type);
+                    glUniform3fv(ku_lcol + i, 1, col);
+                    glUniform1f(ku_lrange + i, pak.lights[i].range);
+                }
+            }
             glUniformMatrix4fv(ku_viewproj, 1, GL_FALSE, viewproj.m);
             glUniformMatrix4fv(ku_model, 1, GL_FALSE, model.m);
             glUniform1i(ku_tex, 0);

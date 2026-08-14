@@ -18,7 +18,7 @@ import sys
 from PIL import Image
 
 MAGIC = b"RRPK"
-VERSION = 8
+VERSION = 10
 NAME_LEN = 64
 
 
@@ -343,6 +343,27 @@ def main(assets_dir, meshes_dir, level, out_path):
                 if w:
                     exit_pos = (w[12], w[13], w[14])
 
+    # Scene lighting for the surfaces that are NOT lightmapped: those use
+    # Normal-Diffuse / Normal-VertexLit, i.e. real Lambert from the scene's
+    # lights plus RenderSettings ambient.
+    ambient = [0.2, 0.2, 0.2, 1.0]
+    lights = []
+    for o in lvl:
+        if o["type"] == "RenderSettings" and "raw_ambient" in o:
+            ambient = o["raw_ambient"]
+    for o in lvl:
+        if o["type"] != "Light" or "light" not in o:
+            continue
+        li = o["light"]
+        tp = tr_of_go.get(li["game_object"][1])
+        w = world.get(tp)
+        if not w:
+            continue
+        # a Unity light shines along its local +Z, i.e. the third basis column
+        lights.append((w[12], w[13], w[14], w[8], w[9], w[10],
+                       li["color"][0], li["color"][1], li["color"][2],
+                       li["intensity"], li["range"], li["type"]))
+
     # IntroCinematic: bake the camera fly-through to a fixed-rate table so the
     # runtime needs no curve evaluator. The clip animates three transforms -
     # position, look-at target and up reference.
@@ -444,6 +465,10 @@ def main(assets_dir, meshes_dir, level, out_path):
         f.write(struct.pack("<2f", lo_x, hi_x))
         f.write(struct.pack("<3f", *exit_pos))
         f.write(name_bytes(next_scene))
+        f.write(struct.pack("<4f", *ambient))
+        f.write(struct.pack("<I", len(lights)))
+        for L in lights:
+            f.write(struct.pack("<11fi", *L[:11], int(L[11])))
         f.write(struct.pack("<4fi3f",
                             ai["playerSpotDistance"], ai["playerSpottedDelay"],
                             ai["playerAttackDistance"], ai["maxRetreatTime"],
@@ -470,6 +495,10 @@ def main(assets_dir, meshes_dir, level, out_path):
           f"x[{enemy['spawnMinX']}, {enemy['spawnMaxX']}] z={enemy['zPlane']}  "
           f"freq p/o/d {enemy['patientFrequency']}/{enemy['orderlyFrequency']}/{enemy['doctorFrequency']}")
     print(f"  exit      {tuple(round(x,2) for x in exit_pos)} -> {next_scene!r}")
+    kinds = {0: "spot", 1: "directional", 2: "point"}
+    print(f"  lighting  ambient {[round(a,2) for a in ambient[:3]]}, "
+          f"{len(lights)} lights " +
+          ", ".join(f"{kinds.get(int(L[11]), '?')} i={L[9]:.2f} r={L[10]:.0f}" for L in lights))
     if cine_samples:
         print(f"  cinematic {len(cine_samples)//9} samples @ {cine_rate} Hz "
               f"({len(cine_samples)/9/cine_rate:.1f}s), door {door_name!r} "

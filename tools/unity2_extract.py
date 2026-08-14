@@ -58,6 +58,11 @@ class R:
         self.align()
         return v.decode("utf-8", "replace")
 
+    def floats(self, n):
+        v = list(struct.unpack_from(f"<{n}f", self.d, self.o))
+        self.o += n * 4
+        return v
+
     def raw(self, n):
         v = self.d[self.o : self.o + n]
         self.o += n
@@ -289,6 +294,23 @@ def read_monobehaviour(d):
 
 # ---------------------------------------------------------------- driver
 
+def read_rendersettings(d):
+    """m_Fog, m_FogColor, m_FogDensity, m_AmbientLight, ... (derived from the
+    binary's field table and confirmed against the data)."""
+    r = R(d)
+    out = {"fog": r.i(), "fog_color": r.floats(4), "fog_density": r.f()}
+    out["raw_ambient"] = r.floats(4)
+    return out
+
+
+def read_light(d):
+    r = R(d)
+    li = {"game_object": r.pptr(), "enabled": r.i(), "type": r.i(),
+          "color": r.floats(4), "attenuate": r.i(), "intensity": r.f(),
+          "range": r.f(), "spot_angle": r.f()}
+    return {"light": li}
+
+
 def read_animationclip(d):
     return {"name": R(d).s()}
 
@@ -299,6 +321,7 @@ def read_material(d):
 
 
 READERS = {
+    "RenderSettings": read_rendersettings, "Light": read_light,
     "AnimationClip": read_animationclip, "Material": read_material,
     "Texture2D": read_texture, "TextAsset": read_textasset,
     "Shader": read_shader, "MonoScript": read_monoscript,
@@ -393,6 +416,10 @@ def main(data_dir, out_dir):
                               "scale": obj["scale"],
                               "children": obj["children"],
                               "father": obj["father"]})
+            elif tname == "RenderSettings":
+                entry["raw_ambient"] = obj["raw_ambient"]
+            elif tname == "Light":
+                entry["light"] = obj["light"]
             elif tname == "MonoBehaviour":
                 entry.update({"game_object": obj["game_object"],
                               "script": obj["script"],
