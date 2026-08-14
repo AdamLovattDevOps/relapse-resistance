@@ -73,9 +73,34 @@ class AndroidRunner:
     SHOT_SUBDIR = "files/shots"
     REMOTE_SHOTS = "/data/data/" + PKG + "/" + SHOT_SUBDIR
 
+    def __init__(self, serial=None):
+        self.serial = serial or os.environ.get("ANDROID_SERIAL") or self._pick()
+
+    def _pick(self):
+        """Choose the target device. Every adb call must name one: an extra
+        entry - a TV that has not been authorised yet, a phone left plugged in -
+        otherwise makes adb fail with "more than one device/emulator" and every
+        assertion in the suite fails for a reason that has nothing to do with
+        the build."""
+        out = subprocess.run([self.ADB, "devices"], capture_output=True,
+                             text=True).stdout
+        ready, other = [], []
+        for line in out.splitlines()[1:]:
+            parts = line.split()
+            if len(parts) < 2:
+                continue
+            (ready if parts[1] == "device" else other).append(parts)
+        if not ready:
+            raise SystemExit("android: no usable device attached"
+                             + (f" ({other} not ready)" if other else ""))
+        if len(ready) > 1:
+            raise SystemExit("android: several devices attached "
+                             f"({[p[0] for p in ready]}); set ANDROID_SERIAL")
+        return ready[0][0]
+
     def _adb(self, *args, **kw):
-        return subprocess.run([self.ADB] + list(args), capture_output=True,
-                              text=True, **kw)
+        return subprocess.run([self.ADB, "-s", self.serial] + list(args),
+                              capture_output=True, text=True, **kw)
 
     def run(self, args, budget):
         args = args + ["--no-audio"]
@@ -113,8 +138,8 @@ class AndroidRunner:
             if not name.endswith(".ppm"):
                 continue
             blob = subprocess.run(
-                [self.ADB, "exec-out", "run-as", self.PKG, "cat",
-                 self.SHOT_SUBDIR + "/" + name], capture_output=True)
+                [self.ADB, "-s", self.serial, "exec-out", "run-as", self.PKG,
+                 "cat", self.SHOT_SUBDIR + "/" + name], capture_output=True)
             if blob.returncode == 0 and blob.stdout:
                 with open(os.path.join(local_dir, name), "wb") as fh:
                     fh.write(blob.stdout)

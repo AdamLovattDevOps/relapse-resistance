@@ -10,9 +10,15 @@
     <!-- OpenGL ES 2.0 -->
     <uses-feature android:glEsVersion="0x00020000" />
 
-    <!-- Touchscreen support -->
+    <!-- Touchscreen support. Must stay optional: Android TV devices have no
+         touchscreen and will refuse to install an app that requires one. -->
     <uses-feature
         android:name="android.hardware.touchscreen"
+        android:required="false" />
+
+    <!-- Android TV. Optional, so the same APK still installs on phones. -->
+    <uses-feature
+        android:name="android.software.leanback"
         android:required="false" />
 
     <!-- Game controller support -->
@@ -63,6 +69,7 @@
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="true"
         android:theme="@style/AppTheme"
+        android:banner="@drawable/tv_banner"
         android:hardwareAccelerated="true" >
 
         <!-- Example of setting SDL hints from AndroidManifest.xml:
@@ -81,6 +88,9 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+                <!-- without LEANBACK_LAUNCHER the app is installed but
+                     invisible on an Android TV home screen -->
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
             <!-- Let Android know that we can handle some USB devices and should receive this event -->
             <intent-filter>

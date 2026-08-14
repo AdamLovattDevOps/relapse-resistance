@@ -375,6 +375,7 @@ struct PlayerState {
 
     const AnimClip *clip = nullptr;
     float clip_time = 0.0f;
+    float clip_speed = 1.0f;   // the punch loop runs at 0.8 in the original
     const AnimClip *upper_clip = nullptr;   // attack overlay, upper body only
     float upper_time = 0.0f;
     bool attacking = false;
@@ -421,6 +422,7 @@ int main(int argc, char **argv) {
     const char *force_anim = nullptr;
     float auto_walk = 0.0f;   // debug: drive the stick right for N seconds
     bool backtrack = false;   // test: walk away from the forward exit
+    bool log_input = false;   // name unmapped keys and pad buttons
     bool auto_attack = false; // debug: swing continuously
     bool skip_menu = false;
     float start_x = 1e30f;   // debug: override the spawn
@@ -452,6 +454,7 @@ int main(int argc, char **argv) {
         else if (!std::strcmp(argv[i], "--auto-walk") && i + 1 < argc) auto_walk = (float)atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--auto-attack")) auto_attack = true;
         else if (!std::strcmp(argv[i], "--backtrack")) backtrack = true;
+        else if (!std::strcmp(argv[i], "--log-input")) log_input = true;
         else if (!std::strcmp(argv[i], "--no-menu")) skip_menu = true;
         else if (!std::strcmp(argv[i], "--auto-start") && i + 1 < argc) auto_start = (float)atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--start-x") && i + 1 < argc) start_x = (float)atof(argv[++i]);
@@ -492,6 +495,13 @@ int main(int argc, char **argv) {
     if (!load_gl()) return 1;
     SDL_GL_SetSwapInterval(1);
     SDL_GameController *pad = nullptr;
+    bool pad_has_x = false;   // false on a TV remote: no separate attack button
+#ifdef __ANDROID__
+    // an Android TV box reports itself, and it has no touchscreen at all
+    const bool tv_mode = SDL_IsAndroidTV() == SDL_TRUE;
+#else
+    const bool tv_mode = false;
+#endif
     for (int i = 0; i < SDL_NumJoysticks(); i++)
         if (SDL_IsGameController(i) && !pad) pad = SDL_GameControllerOpen(i);
     if (pad) SDL_Log("gamepad: %s", SDL_GameControllerName(pad));
@@ -854,10 +864,16 @@ int main(int argc, char **argv) {
 
         SDL_Event e;
         bool attack_pressed = false, restart = false, start_pressed = false;
+        bool jump_pressed = false;   // edge-triggered, for tapped Up on a remote
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_QUIT) running = false;
             else if (e.type == SDL_KEYDOWN && !e.key.repeat) {
                 SDL_Keycode k = e.key.keysym.sym;
+                // --log-input: name what a device actually sends, so an
+                // unfamiliar remote or pad can be mapped from its own log
+                if (log_input)
+                    SDL_Log("INPUT key %s (scancode %d)", SDL_GetKeyName(k),
+                            (int)e.key.keysym.scancode);
                 if (k == SDLK_ESCAPE) running = false;
                 else if (k == SDLK_F1) free_cam = !free_cam;
                 else if (k == SDLK_l) {
@@ -876,7 +892,21 @@ int main(int argc, char **argv) {
                 else if (k == SDLK_2 && has_handgun) ps.weapon = 1;
                 else if (k == SDLK_3 && has_rifle) ps.weapon = 2;
                 else if (k == SDLK_LCTRL || k == SDLK_f) attack_pressed = true;
-                else if (k == SDLK_RETURN || k == SDLK_KP_ENTER) start_pressed = true;
+                // A TV remote is a direction ring and a centre click, so the
+                // two buttons it can spare are Down and OK. Both punch; OK also
+                // confirms at the title and skips a video. SDL reports a centre
+                // press as SELECT on the key path and as A on the pad path, and
+                // the Shield can use either, so both are mapped.
+                else if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SELECT) {
+                    start_pressed = true;
+                    attack_pressed = true;
+                }
+                else if (k == SDLK_DOWN) attack_pressed = true;
+                // Up is polled as a held direction for a keyboard, but on a
+                // remote it gets tapped, and a tap can begin and end inside one
+                // frame - so honour the keypress itself as well.
+                else if (k == SDLK_UP) jump_pressed = true;
+                else if (k == SDLK_AC_BACK) running = false;
                 else if (k == SDLK_r) restart = true;
                 else if (k == SDLK_n) {          // debug: skip to the next level
                     for (const auto &ex : pak.exits) {
@@ -885,21 +915,76 @@ int main(int argc, char **argv) {
                         if (next.rfind("level", 0) == 0) { load_level(next); break; }
                     }
                 }
+            } else if (log_input && e.type == SDL_JOYBUTTONDOWN) {
+                SDL_Log("INPUT joystick %d button %d",
+                        (int)e.jbutton.which, (int)e.jbutton.button);
+            } else if (log_input && e.type == SDL_JOYHATMOTION) {
+                SDL_Log("INPUT joystick %d hat %d value %d", (int)e.jhat.which,
+                        (int)e.jhat.hat, (int)e.jhat.value);
+            } else if (e.type == SDL_JOYDEVICEADDED) {
+                SDL_Log("INPUT joystick added: %s (%s a game controller)",
+                        SDL_JoystickNameForIndex(e.jdevice.which)
+                            ? SDL_JoystickNameForIndex(e.jdevice.which) : "?",
+                        SDL_IsGameController(e.jdevice.which) ? "is" : "is NOT");
             } else if (e.type == SDL_CONTROLLERDEVICEADDED) {
-                if (!pad) {
-                    pad = SDL_GameControllerOpen(e.cdevice.which);
-                    if (pad) SDL_Log("gamepad connected: %s", SDL_GameControllerName(pad));
+                // An Android TV box enumerates several "controllers" that are
+                // really remotes and service endpoints, so first-come is the
+                // wrong pick: prefer one with a full face-button set, and let a
+                // real pad plugged in later take over from a remote.
+                SDL_GameController *cand = SDL_GameControllerOpen(e.cdevice.which);
+                bool cand_has_x = cand && SDL_GameControllerHasButton(
+                                              cand, SDL_CONTROLLER_BUTTON_X);
+                if (cand && pad && (pad_has_x || !cand_has_x)) {
+                    SDL_GameControllerClose(cand);      // keep what we have
+                    cand = nullptr;
+                }
+                if (cand) {
+                    if (pad) SDL_GameControllerClose(pad);
+                    pad = cand;
+                    pad_has_x = cand_has_x;
+                    {
+                        SDL_Log("gamepad connected: %s", SDL_GameControllerName(pad));
+                        // a TV remote arrives as a controller too, but with far
+                        // fewer buttons - which ones decide how it can be played
+                        static const struct { SDL_GameControllerButton b; const char *n; }
+                            probe[] = {{SDL_CONTROLLER_BUTTON_A, "A"},
+                                       {SDL_CONTROLLER_BUTTON_B, "B"},
+                                       {SDL_CONTROLLER_BUTTON_X, "X"},
+                                       {SDL_CONTROLLER_BUTTON_Y, "Y"},
+                                       {SDL_CONTROLLER_BUTTON_START, "START"},
+                                       {SDL_CONTROLLER_BUTTON_BACK, "BACK"},
+                                       {SDL_CONTROLLER_BUTTON_DPAD_LEFT, "DPAD_LEFT"},
+                                       {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, "DPAD_RIGHT"},
+                                       {SDL_CONTROLLER_BUTTON_DPAD_UP, "DPAD_UP"}};
+                        std::string have;
+                        for (const auto &p : probe)
+                            if (SDL_GameControllerHasButton(pad, p.b))
+                                have += std::string(have.empty() ? "" : " ") + p.n;
+                        SDL_Log("gamepad buttons: %s",
+                                have.empty() ? "(none)" : have.c_str());
+                    }
                 }
             } else if (e.type == SDL_CONTROLLERDEVICEREMOVED) {
                 if (pad && e.cdevice.which ==
                         SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad))) {
                     SDL_GameControllerClose(pad);
                     pad = nullptr;
+                    pad_has_x = false;
                 }
             } else if (e.type == SDL_CONTROLLERBUTTONDOWN) {
                 Uint8 b = e.cbutton.button;
+                if (log_input)
+                    SDL_Log("INPUT pad button %s", SDL_GameControllerGetStringForButton(
+                                (SDL_GameControllerButton)b));
                 if (b == SDL_CONTROLLER_BUTTON_X) attack_pressed = true;
-                else if (b == SDL_CONTROLLER_BUTTON_A && in_menu) start_pressed = true;
+                else if (b == SDL_CONTROLLER_BUTTON_DPAD_DOWN) attack_pressed = true;
+                else if (b == SDL_CONTROLLER_BUTTON_A) {
+                    if (in_menu) start_pressed = true;
+                    // On a pad, A is jump and X is the punch. A remote has no X
+                    // at all, so there A has to be the punch instead - it is the
+                    // only action button the device has.
+                    else if (!pad_has_x) attack_pressed = true;
+                }
                 else if (b == SDL_CONTROLLER_BUTTON_Y) {
                     for (int step = 0; step < 3; step++) {
                         ps.weapon = (ps.weapon + 1) % 3;
@@ -987,7 +1072,8 @@ int main(int argc, char **argv) {
         bool jump_held = false;
         if (keys[SDL_SCANCODE_LEFT] || keys[SDL_SCANCODE_A]) axis -= 1.0f;
         if (keys[SDL_SCANCODE_RIGHT] || keys[SDL_SCANCODE_D]) axis += 1.0f;
-        if (keys[SDL_SCANCODE_SPACE] || keys[SDL_SCANCODE_UP] || keys[SDL_SCANCODE_W])
+        if (jump_pressed || keys[SDL_SCANCODE_SPACE] || keys[SDL_SCANCODE_UP] ||
+            keys[SDL_SCANCODE_W])
             jump_held = true;
         bool touch_left = false, touch_right = false, touch_up = false, touch_attack = false;
         for (const auto &f : fingers) {
@@ -1006,7 +1092,10 @@ int main(int argc, char **argv) {
             if (std::fabs(ax) > 0.25f) axis += ax;
             if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_LEFT)) axis -= 1.0f;
             if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) axis += 1.0f;
-            if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_A)) jump_held = true;
+            if (pad_has_x && SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_A))
+                jump_held = true;
+            if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_UP))
+                jump_held = true;
         }
         if (player_video.playing()) {
             bool skip = start_pressed || attack_pressed || keys[SDL_SCANCODE_SPACE] ||
@@ -1175,8 +1264,13 @@ int main(int argc, char **argv) {
             ps.attacking = true;
             ps.attack_timer = 0.0f;
             ps.attack_applied = false;
+            // EminemAnimationController.Attack() cross-fades straight to the
+            // *loop* clip. The matching Start clip is never played at all: it
+            // is assigned only so its length can be read as the ready time.
+            // Playing it instead shows the wind-up pose, which reads as a
+            // guard rather than a punch.
             if (have_player)
-                set_anim(player, ps, ps.weapon == 0 ? "PunchStart" : "M16Start", true);
+                set_anim(player, ps, ps.weapon == 0 ? "PunchLoopRight" : "M16Loop", true);
             if (have_game) {
                 const char *s = ps.weapon == 0 ? "punch1"
                               : (ps.weapon == 1 ? "9mm-single" : "m16-single");
@@ -1189,7 +1283,9 @@ int main(int argc, char **argv) {
         }
         if (ps.attacking) {
             ps.attack_timer += dt;
-            if (!ps.attack_applied && ps.attack_timer > 0.12f) {
+            // case 0 falls straight through to case 1, so a fresh attack lands
+            // at once; only a follow-up waits currentAttackReadyTime first
+            if (!ps.attack_applied && ps.attack_timer >= 0.0f) {
                 ps.attack_applied = true;
                 float dmg = ps.weapon == 0 ? rules.player_fist_damage
                           : (ps.weapon == 1 ? rules.player_gun_damage
@@ -1234,7 +1330,11 @@ int main(int argc, char **argv) {
                 if (!hit_any && ps.weapon == 0 && have_game)
                     mixer.play(game.sound("hit-miss"), 0.4f);
             }
-            if (ps.attack_timer > 0.42f) ps.attacking = false;
+            // WaitForSeconds(currentAttackRecoilTime * 0.45f) where recoil is
+            // the loop clip's length, then Blend(..., 0f, 0.1f) to unwind it
+            const float loop_len = ps.weapon == 0 ? 0.333f
+                                 : (ps.weapon == 1 ? 0.292f : 0.375f);
+            if (ps.attack_timer > loop_len * 0.45f + 0.1f) ps.attacking = false;
         }
 
         // ---- enemies (EnemyController state machine)
@@ -1284,32 +1384,42 @@ int main(int argc, char **argv) {
                 set_anim(player, ps, "Death");
                 ps.upper_clip = nullptr;
             } else {
-                // base layer: 0 Standing / 1 WalkLoop / 2 Jump
-                if (!ps.grounded) set_anim(player, ps, "Jump");
-                else if (moving) set_anim(player, ps, "WalkLoop");
-                else set_anim(player, ps, "Standing");
+                // base layer: 0 Standing / 1 WalkLoop / 2 Jump.
+                // Skipped while a standing attack owns the whole body: those
+                // set_anim calls see a different clip and zero clip_time, and
+                // the attack below then swaps the clip back - which pinned the
+                // punch to its first frame, so it read as a raised guard.
+                bool full_body_attack = ps.attacking && !moving;
+                if (!full_body_attack) {
+                    if (!ps.grounded) set_anim(player, ps, "Jump");
+                    else if (moving) set_anim(player, ps, "WalkLoop");
+                    else set_anim(player, ps, "Standing");
+                }
 
                 // layer 3: the attack. Standing still it drives the whole body;
                 // moving, the original mixes only the upper body over the walk.
                 if (ps.attacking) {
+                    // animation["PunchLoopRight"].speed = 0.8f
+                    ps.clip_speed = ps.weapon == 0 ? 0.8f : 1.0f;
                     const char *base = ps.weapon == 0 ? "PunchLoopRight"
                                      : (ps.weapon == 1 ? "HandGunLoop" : "M16Loop");
                     const AnimClip *atk = player.find(base);
                     if (atk) {
                         if (moving) {
                             ps.upper_clip = atk;
-                            ps.upper_time += dt;
+                            ps.upper_time += dt * ps.clip_speed;
                         } else {
                             ps.clip = atk;
                             ps.upper_clip = nullptr;
                         }
                     }
                 } else {
+                    ps.clip_speed = 1.0f;
                     ps.upper_clip = nullptr;
                     ps.upper_time = 0.0f;
                 }
             }
-            ps.clip_time += dt;
+            ps.clip_time += dt * ps.clip_speed;
         }
         if (ps.hurt_flash > 0.0f) ps.hurt_flash -= dt;
 
@@ -1685,14 +1795,18 @@ int main(int argc, char **argv) {
                     std::snprintf(buf, sizeof(buf), "blue_%d", wd[i]);
                     draw(buf, bx[i], 20.25f);
                 }
-                // the shipped touch controls, at GameController's coordinates
-                bool held_left = axis < -0.1f || touch_left;
-                bool held_right = axis > 0.1f || touch_right;
-                draw(held_left ? "arrow_left_on" : "arrow_left", 10.25f, 266.25f, 44, 44);
-                draw(held_right ? "arrow_right_on" : "arrow_right", 140.25f, 266.25f, 44, 44);
-                draw(jump_held ? "arrow_up_on" : "arrow_up", 75.25f, 266.5f, 44, 44);
-                draw(ps.attacking ? "btn_attack" : "btn_attack_on", 367.25f, 266.25f, 103, 41);
-                draw("btn_pause", 196.0f, -0.25f, 89, 31);
+                // the shipped touch controls, at GameController's coordinates.
+                // A TV has no touchscreen, so drawing buttons nobody can press
+                // is just clutter over the game - the remote does this instead.
+                if (!tv_mode) {
+                    bool held_left = axis < -0.1f || touch_left;
+                    bool held_right = axis > 0.1f || touch_right;
+                    draw(held_left ? "arrow_left_on" : "arrow_left", 10.25f, 266.25f, 44, 44);
+                    draw(held_right ? "arrow_right_on" : "arrow_right", 140.25f, 266.25f, 44, 44);
+                    draw(jump_held ? "arrow_up_on" : "arrow_up", 75.25f, 266.5f, 44, 44);
+                    draw(ps.attacking ? "btn_attack" : "btn_attack_on", 367.25f, 266.25f, 103, 41);
+                    draw("btn_pause", 196.0f, -0.25f, 89, 31);
+                }
 
                 const char *wicon = ps.weapon == 0 ? "fist" : (ps.weapon == 1 ? "9mm" : "m16");
                 const SpriteRect *wr = hud->find(wicon);
