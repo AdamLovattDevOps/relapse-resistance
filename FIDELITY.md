@@ -87,12 +87,18 @@ still. Reversed clips also meant teaching the sampler to wrap a negative time.
 - **`EminemAnimationController`**'s `CrossFade` blend times (0.3 s / 0.1 s) are
   still instant cuts, and the muzzle-flash random roll is missing. Blending
   needs the skinning path to weight two clips, which it cannot do yet.
-- **A black region past the far end of level 1**, visible from roughly x=155
-  onward with the camera pinned at its `maxPositionX` of 157. Found while
-  verifying the elevator doors. It reproduces with the door code inert, so it
-  predates that work, and the meshes and nodes are all present and packed —
-  unattributed, and worth its own look. The e2e frame check samples once per
-  level at entry, which is why it has never been caught.
+- **A black region past the far end of level 1.** Visible from roughly x=155
+  onward, with the camera pinned at its `maxPositionX` of 157. What is known:
+  it reproduces with the elevator-door code inert so it predates that work;
+  `--fullbright` leaves it unchanged, so it is missing **geometry, not
+  lighting**; and the elevator's meshes (`room_exit`, `door1_exit`,
+  `door2_exit`, `light1-5`) all exist in `meshes/` and are packed as nodes.
+  Not yet explained. Note level 1's camera stops at 157 while its exit is at
+  166, so the last several units are walked off the right edge of the screen
+  either way — that clamp is the original's, so the question is whether the
+  original also shows nothing there. The e2e frame check samples once per level
+  at entry, which is why this has never been caught; a shot near each level's
+  exit would catch it.
 
 ---
 
