@@ -112,6 +112,33 @@ static bool load_gl() {
 // ---------------------------------------------------------------- maths
 
 struct Vec3 { float x, y, z; };
+// Mathf.SmoothDamp, exactly as Unity implements it: a critically damped spring
+// that approaches the target asymptotically rather than ramping to it linearly.
+// Both ActorController.Update (player walk speed, smoothTime 0.15, no speed
+// cap) and TargetCameraFollower.LateUpdate (camera x/y/z, capped at
+// maxCameraVelocity) run through it, so the port needs the same curve to move
+// and frame the same way. `vel` is the caller's persistent state.
+static inline float smooth_damp(float current, float target, float &vel,
+                                float smooth_time, float max_speed, float dt) {
+    smooth_time = std::fmax(0.0001f, smooth_time);
+    float omega = 2.0f / smooth_time;
+    float x = omega * dt;
+    float e = 1.0f / (1.0f + x + 0.48f * x * x + 0.235f * x * x * x);
+    float original_to = target;
+    float change = current - target;
+    float max_change = max_speed * smooth_time;
+    change = std::fmax(-max_change, std::fmin(max_change, change));
+    target = current - change;
+    float temp = (vel + omega * change) * dt;
+    vel = (vel - omega * temp) * e;
+    float out = target + (change + temp) * e;
+    if ((original_to - current > 0.0f) == (out > original_to)) {   // no overshoot
+        out = original_to;
+        vel = (out - original_to) / dt;
+    }
+    return out;
+}
+
 static inline Vec3 operator+(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 static inline Vec3 operator-(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
 static inline Vec3 operator*(Vec3 a, float s) { return {a.x * s, a.y * s, a.z * s}; }

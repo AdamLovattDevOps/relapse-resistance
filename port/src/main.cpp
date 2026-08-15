@@ -356,7 +356,12 @@ void main() {
 
 struct PlayerState {
     Vec3 pos{};
-    float velocity_x = 0.0f;
+    float velocity_x = 0.0f;   // derived: move_dir * walk_speed
+    // ActorController splits movement into an unsigned magnitude and a
+    // direction. Only the magnitude is smoothed; direction changes are instant.
+    float walk_speed = 0.0f;   // ActorController.velocity
+    float walk_accel = 0.0f;   // its SmoothDamp `ref acceleration` state
+    float move_dir = 0.0f;     // ActorController.direction, as -1 / 0 / +1
     float facing = 1.0f;
     float yaw = 0.0f;
     float vertical_velocity = 0.0f;
@@ -658,6 +663,9 @@ int main(int argc, char **argv) {
         if (start_x < 1e29f) ps.pos.x = start_x;
         ps.ground_y = pak.player_start.y;
         ps.velocity_x = 0.0f;
+        ps.walk_speed = 0.0f;
+        ps.walk_accel = 0.0f;
+        ps.move_dir = 0.0f;
         ps.vertical_velocity = 0.0f;
         ps.grounded = true;
         ps.dead = false;
@@ -1210,12 +1218,21 @@ int main(int argc, char **argv) {
         }
 
         // ---- player
-        float target_v = axis * ps.max_walk;
-        float accel = ps.max_walk / ps.accel_time;
-        ps.velocity_x = ps.velocity_x < target_v
-                            ? std::fmin(target_v, ps.velocity_x + accel * dt)
-                            : std::fmax(target_v, ps.velocity_x - accel * dt);
-        ps.pos.x += ps.velocity_x * dt;
+        // ActorController keeps an unsigned speed and a separate direction
+        // vector, and smooths only the speed. MoveLeft/MoveRight set direction
+        // instantly, so a reversal happens at whatever speed is already built
+        // up; StopMovingLeft/Right set it to zero, so releasing the key stops
+        // you dead however fast you were going. The smoothing is
+        // Mathf.SmoothDamp with maxWalkVelocityAccelerationTime and no speed
+        // cap - an exponential approach, not the linear ramp this used to be.
+        if (!walking_to_waypoint) {
+            ps.move_dir = axis > 0.1f ? 1.0f : (axis < -0.1f ? -1.0f : 0.0f);
+            ps.walk_speed = smooth_damp(ps.walk_speed,
+                                        ps.move_dir != 0.0f ? ps.max_walk : 0.0f,
+                                        ps.walk_accel, ps.accel_time, 1e30f, dt);
+            ps.velocity_x = ps.move_dir * ps.walk_speed;
+            ps.pos.x += ps.velocity_x * dt;
+        }
         // minTargetX/maxTargetX bound what the camera *looks at*, not where the
         // player may walk - the exit trigger often sits beyond them.
         // minTargetX/maxTargetX bound what the camera looks at, and are often
@@ -1365,7 +1382,9 @@ int main(int argc, char **argv) {
         }
 
         // ---- enemies (EnemyController state machine)
-        bool player_moving = std::fabs(ps.velocity_x) > 0.15f;
+        // EnemyController's Advancing check reads playerController.IsMoving,
+        // which is the movingLeft/movingRight flags, not a speed threshold.
+        bool player_moving = ps.move_dir != 0.0f || walking_to_waypoint;
         for (auto &en : enemies) {
             if (!en.alive) continue;
             const EnemyTuning &et = pak.tuning[en.type < 3 ? en.type : 0];
@@ -1405,7 +1424,7 @@ int main(int argc, char **argv) {
 
         // ---- animation selection
         if (have_player) {
-            bool moving = std::fabs(ps.velocity_x) > 0.15f;
+            bool moving = ps.move_dir != 0.0f || walking_to_waypoint;  // IsMoving
             if (force_anim) {
                 set_anim(player, ps, force_anim);
                 ps.upper_clip = nullptr;
@@ -1527,16 +1546,15 @@ int main(int argc, char **argv) {
         }
 
         // ---- camera
+        // TargetCameraFollower.LateUpdate: SmoothDamp toward target + offset at
+        // cameraAccelerationTime, capped at maxCameraVelocity, and only then
+        // clamped to minPositionX/maxPositionX. The desired position is built
+        // from the *unclamped* target - min/maxTargetX bound the look-at, which
+        // is a separate thing (and not what bounds the player, either).
         float desired = ps.pos.x + pak.camera_offset.x;
-        desired = std::fmax(pak.follow.min_x, std::fmin(pak.follow.max_x, desired));
-        float diff = desired - cam.x;
-        float a = pak.follow.max_velocity / std::fmax(pak.follow.accel_time, 0.001f);
-        float want_vel = std::fmax(-pak.follow.max_velocity,
-                                   std::fmin(pak.follow.max_velocity, diff * 4.0f));
-        cam_vel_x = cam_vel_x < want_vel ? std::fmin(want_vel, cam_vel_x + a * dt)
-                                         : std::fmax(want_vel, cam_vel_x - a * dt);
-        cam.x += cam_vel_x * dt;
-        if (std::fabs(desired - cam.x) < 0.01f) { cam.x = desired; cam_vel_x = 0.0f; }
+        cam.x = smooth_damp(cam.x, desired, cam_vel_x, pak.follow.accel_time,
+                            pak.follow.max_velocity, dt);
+        cam.x = std::fmax(pak.follow.min_x, std::fmin(pak.follow.max_x, cam.x));
 
         Vec3 eye, look_dir;
         Vec3 cine_up{0, 1, 0};
