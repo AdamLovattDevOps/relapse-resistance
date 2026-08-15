@@ -18,7 +18,7 @@ import sys
 from PIL import Image
 
 MAGIC = b"RRPK"
-VERSION = 14
+VERSION = 15
 NAME_LEN = 64
 
 
@@ -252,6 +252,7 @@ def main(assets_dir, meshes_dir, level, out_path):
         meshes.append((mname, *load_obj(path)))
         return mesh_index[key]
 
+    node_of_tr = {}
     for gp, go in gameobjects.items():
         if gp in player_subtree:
             continue
@@ -271,6 +272,7 @@ def main(assets_dir, meshes_dir, level, out_path):
                 mat_i = add_material(mat_file, mat_name)
         tp = tr_of_go.get(gp)
         m = world.get(tp, trs((0, 0, 0), (0, 0, 0, 1), (1, 1, 1)))
+        node_of_tr[tp] = len(nodes)
         nodes.append((go["name"], mi, mat_i, m, mr["enabled"] and go["active"]))
 
     # player spawn: the GameObject the camera follows
@@ -364,6 +366,29 @@ def main(assets_dir, meshes_dir, level, out_path):
                     cx, half = box_world_x(box, w) if box else (w[12], 2.0)
                     exits.append(((cx, w[13], w[14]),
                                   fields.get("nextSceneName", ""), half))
+
+    # ElevatorDoorOpener: both doors slide 1.9 apart over 2s on a SmoothStep
+    # when the player comes within openDistance of leftDoor, and close again
+    # past it. Node indices, not names - level 2 has two elevators and both
+    # call their doors door1_exit / door2_exit.
+    elevators = []
+    for b in mb.get(level, {}).get("behaviours", []):
+        if b.get("script_class") != "ElevatorDoorOpener":
+            continue
+        f = b.get("fields") or {}
+        li = node_of_tr.get(f.get("leftDoor", [0, 0])[1])
+        ri = node_of_tr.get(f.get("rightDoor", [0, 0])[1])
+        if li is None or ri is None:
+            continue
+        lw = world.get(f["leftDoor"][1])
+        # The doors slide along the parent's local x. Column 0 of the parent's
+        # world matrix is that axis in world space, scale included, so the
+        # port can offset a baked world matrix by +/- num * axis.
+        parent = transforms[f["leftDoor"][1]]["father"][1]
+        pw = world.get(parent, trs((0, 0, 0), (0, 0, 0, 1), (1, 1, 1)))
+        elevators.append((li, ri, lw[12], lw[13], lw[14],
+                          float(f.get("openDistance", 5.0)),
+                          pw[0], pw[1], pw[2]))
 
     # Solid BoxColliders bound where the player may walk. Only level 1 has one
     # - LeftBarrier, the invisible wall stopping you walking back off the start
@@ -521,6 +546,9 @@ def main(assets_dir, meshes_dir, level, out_path):
         f.write(struct.pack("<I", len(barriers)))
         for lo, hi in barriers:
             f.write(struct.pack("<2f", lo, hi))
+        f.write(struct.pack("<I", len(elevators)))
+        for li, ri, lx, ly, lz, od, ax, ay, az in elevators:
+            f.write(struct.pack("<2i7f", li, ri, lx, ly, lz, od, ax, ay, az))
         f.write(struct.pack("<4f", *ambient))
         f.write(struct.pack("<I", len(lights)))
         for L in lights:
@@ -556,6 +584,8 @@ def main(assets_dir, meshes_dir, level, out_path):
         print(f"  exit      x={pos[0]:7.2f} +/-{half:.2f} -> {scene!r}")
     for lo, hi in barriers:
         print(f"  barrier   x[{lo:7.2f}, {hi:7.2f}]")
+    for li, ri, lx, _ly, _lz, od, _ax, _ay, _az in elevators:
+        print(f"  elevator  doors {li}/{ri} at x={lx:.2f}, opens within {od:.0f}")
     for t, label in ((0, "patient"), (1, "doctor"), (2, "orderly")):
         a = per_type[t]
         print(f"  enemy {label:8} hp={a['maxHealth']:.2f} dmg={a['weaponDamageModifier']:.2f} "

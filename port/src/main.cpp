@@ -79,6 +79,11 @@ struct Pak {
     // Solid BoxColliders: world-space x spans the player cannot cross.
     struct Barrier { float lo, hi; };
     std::vector<Barrier> barriers;
+    // ElevatorDoorOpener. Node indices rather than names: level 2 has two
+    // elevators and both call their doors door1_exit / door2_exit.
+    struct Elevator { int32_t left_node, right_node; Vec3 left_pos;
+                      float open_distance; Vec3 axis; };
+    std::vector<Elevator> elevators;
     EnemyTuning tuning[3];      // patient, doctor, orderly
     // IntroCinematic: baked camera table (position, look-at, up per sample)
     std::vector<float> cine;
@@ -120,7 +125,7 @@ static bool load_pak(const char *path, Pak &out) {
     c.read_bytes(magic, 4);
     if (std::memcmp(magic, "RRPK", 4) != 0) { SDL_Log("%s: bad magic", path); return false; }
     uint32_t version = c.read<uint32_t>();
-    if (version != 14) { SDL_Log("%s: unsupported version %u", path, version); return false; }
+    if (version != 15) { SDL_Log("%s: unsupported version %u", path, version); return false; }
 
     uint32_t n = c.read<uint32_t>();
     out.textures.resize(n);
@@ -194,6 +199,15 @@ static bool load_pak(const char *path, Pak &out) {
     uint32_t nbar = c.read<uint32_t>();
     out.barriers.resize(nbar);
     for (auto &b : out.barriers) { b.lo = c.read<float>(); b.hi = c.read<float>(); }
+    uint32_t nelev = c.read<uint32_t>();
+    out.elevators.resize(nelev);
+    for (auto &el : out.elevators) {
+        el.left_node = c.read<int32_t>();
+        el.right_node = c.read<int32_t>();
+        el.left_pos = {c.read<float>(), c.read<float>(), c.read<float>()};
+        el.open_distance = c.read<float>();
+        el.axis = {c.read<float>(), c.read<float>(), c.read<float>()};
+    }
     for (int i = 0; i < 4; i++) out.ambient[i] = c.read<float>();
     uint32_t nlights = c.read<uint32_t>();
     out.lights.resize(nlights);
@@ -629,6 +643,10 @@ int main(int argc, char **argv) {
     Vec3 waypoint{0.0f, 0.0f, -3.0f};
     float waypoint_speed = 2.0f;
     float door_angle = 270.0f;      // IntroCinematic resets the door to 270 deg
+    // ElevatorDoorOpener, one per elevator that carries the script.
+    struct DoorState { bool is_open = false, is_moving = false; float timer = 0.0f;
+                       Mat4 left_base{}, right_base{}; };
+    std::vector<DoorState> door_states;
     bool pad_skip_prev = false;
     float elapsed = 0.0f;
     float forward_dir = 1.0f;     // which way this level progresses
@@ -718,6 +736,14 @@ int main(int argc, char **argv) {
         walking_to_waypoint = false;
         door_angle = 270.0f;
         door_node = -1;
+        door_states.assign(pak.elevators.size(), DoorState{});
+        for (size_t i = 0; i < pak.elevators.size(); i++) {
+            const auto &el = pak.elevators[i];
+            if (el.left_node >= 0 && el.left_node < (int)pak.nodes.size())
+                door_states[i].left_base = pak.nodes[el.left_node].world;
+            if (el.right_node >= 0 && el.right_node < (int)pak.nodes.size())
+                door_states[i].right_base = pak.nodes[el.right_node].world;
+        }
         for (size_t i = 0; i < pak.nodes.size(); i++)
             if (!pak.door_name.empty() && pak.nodes[i].name == pak.door_name) {
                 door_node = (int)i;
@@ -891,6 +917,7 @@ int main(int argc, char **argv) {
 
         SDL_Event e;
         bool attack_pressed = false, restart = false, start_pressed = false;
+        bool relapsed = false;      // the death screen's Try Again, not a reload
         bool jump_pressed = false;   // edge-triggered, for tapped Up on a remote
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_QUIT) running = false;
@@ -934,7 +961,7 @@ int main(int argc, char **argv) {
                 // frame - so honour the keypress itself as well.
                 else if (k == SDLK_UP) jump_pressed = true;
                 else if (k == SDLK_AC_BACK) running = false;
-                else if (k == SDLK_r) restart = true;
+                else if (k == SDLK_r) restart = true;   // debug: this level again
                 else if (k == SDLK_n) {          // debug: skip to the next level
                     for (const auto &ex : pak.exits) {
                         std::string next = ex.scene;
@@ -1070,7 +1097,7 @@ int main(int argc, char **argv) {
                 if (bot_death_timer > 1.5f) {
                     bot_deaths++;
                     bot_death_timer = 0.0f;
-                    restart = true;
+                    relapsed = true;          // taps Try Again
                     SDL_Log("BOT: died, restarting (%d)", bot_deaths);
                 }
             } else if (!pacifist && !in_cinematic && !walking_to_waypoint
@@ -1087,7 +1114,20 @@ int main(int argc, char **argv) {
             }
         }
 
-        if (restart) {
+        // The death screen's Try Again is not a level restart. It does
+        //   PlayerPrefs PlayerHealth = 2, PlayerWillPowerPoints = 0,
+        //   PlayerWeapons = 0; Application.LoadLevel("Level0")
+        // so relapsing costs the whole run, weapons included, and drops you
+        // back in the cell. R still just reloads the level you are on.
+        if (relapsed) {
+            ps.health = rules.player_max_health;
+            ps.will_power = 0;
+            has_handgun = has_rifle = false;
+            ps.weapon = 0;
+            SDL_Log("RELAPSED: back to level0 with nothing");
+            start_x = 1e30f;
+            load_level("level0");
+        } else if (restart) {
             ps.health = rules.player_max_health;
             ps.will_power = 0;
             load_level(level_name);
@@ -1588,6 +1628,56 @@ int main(int argc, char **argv) {
             room_zero.light_glow = 0.5f + f / 2.0f;
             room_zero.tv_glow = 0.35f + std::cos(std::fmod(elapsed * 16.0f,
                                                            3.14159265f)) * 0.05f;
+        }
+
+        // ---- elevator doors (ElevatorDoorOpener.Update)
+        // Closed -> opening once the player is within openDistance of leftDoor,
+        // open -> closing once they are back outside it, each taking 2s on a
+        // SmoothStep between 0 and 1.9. Distance is to the door's own position,
+        // which does not move with the doors: the original measures against
+        // leftDoor.position while it slides, but the panel travels along its
+        // own axis and the player is on the other side of it, so the 5-unit
+        // gate behaves as a fixed trigger either way.
+        for (size_t i = 0; i < door_states.size(); i++) {
+            const auto &el = pak.elevators[i];
+            DoorState &d = door_states[i];
+            float dx = ps.pos.x - el.left_pos.x;
+            float dy = ps.pos.y - el.left_pos.y;
+            float dz = ps.pos.z - el.left_pos.z;
+            float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (d.is_moving) {
+                d.timer += dt;
+                if (d.timer >= 2.0f) {
+                    d.timer = 2.0f;
+                    d.is_open = !d.is_open;
+                    d.is_moving = false;
+                }
+            } else if (d.is_open ? (dist > el.open_distance)
+                                 : (dist <= el.open_distance)) {
+                d.is_moving = true;
+                d.timer = 0.0f;
+            }
+            // how far apart the panels are right now
+            float open_amount;
+            if (d.is_moving)
+                open_amount = d.is_open ? smooth_step(1.9f, 0.0f, d.timer / 2.0f)
+                                        : smooth_step(0.0f, 1.9f, d.timer / 2.0f);
+            else
+                open_amount = d.is_open ? 1.9f : 0.0f;
+            if (el.left_node >= 0 && el.left_node < (int)pak.nodes.size()) {
+                Mat4 m = d.left_base;
+                m.m[12] -= el.axis.x * open_amount;
+                m.m[13] -= el.axis.y * open_amount;
+                m.m[14] -= el.axis.z * open_amount;
+                pak.nodes[el.left_node].world = m;
+            }
+            if (el.right_node >= 0 && el.right_node < (int)pak.nodes.size()) {
+                Mat4 m = d.right_base;
+                m.m[12] += el.axis.x * open_amount;
+                m.m[13] += el.axis.y * open_amount;
+                m.m[14] += el.axis.z * open_amount;
+                pak.nodes[el.right_node].world = m;
+            }
         }
 
         // ---- camera

@@ -386,9 +386,17 @@ def scenario_backtrack(r):
 
 
 def scenario_pacifist(r):
-    """Never attack, on the level with doctors. Patients only do 1.25 * 0.30
-    per hit, so level 1 is survivable unarmed; level 5's doctors do 0.60 and
-    swing three times per advance."""
+    """Never attack, on the level with doctors.
+
+    Enemies swing the Fist: 0.25 damage scaled by weaponDamageModifier, so a
+    patient does 0.075 a hit and a doctor 0.15 against 2.0 health. Level 1 is
+    survivable unarmed for a long time; level 5 is where the doctors are.
+
+    Expect exactly one death per run, not a string of them. The death screen's
+    Try Again resets health, points and weapons and loads Level0 - the padded
+    cell, which has no enemies in it - so nothing can kill you a second time.
+    A run that reports several deaths means the relapse path has regressed
+    into reloading the current level."""
     print("\n=== pacifist on level 5 (never attacks, must die and restart) ===")
     budget = 150
     code, log = run(["--pacifist", "--no-menu", "--level", "level5",

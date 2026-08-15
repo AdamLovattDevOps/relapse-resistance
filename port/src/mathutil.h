@@ -139,6 +139,14 @@ static inline float smooth_damp(float current, float target, float &vel,
     return out;
 }
 
+// Mathf.SmoothStep: Hermite interpolation, used by ElevatorDoorOpener to slide
+// the two panels apart over its two-second timer.
+static inline float smooth_step(float from, float to, float t) {
+    t = std::fmax(0.0f, std::fmin(1.0f, t));
+    t = -2.0f * t * t * t + 3.0f * t * t;
+    return to * t + from * (1.0f - t);
+}
+
 static inline Vec3 operator+(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 static inline Vec3 operator-(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
 static inline Vec3 operator*(Vec3 a, float s) { return {a.x * s, a.y * s, a.z * s}; }
