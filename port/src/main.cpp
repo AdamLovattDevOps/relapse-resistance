@@ -362,6 +362,11 @@ struct PlayerState {
     float vertical_velocity = 0.0f;
     bool grounded = true;
     float ground_y = 0.0f;
+    // ActorController.jumping is simply "the up button is down": ShouldJump(true)
+    // on touch-down, ShouldJump(false) on touch-up or cancel, and nothing else
+    // clears it. Weapon.Attack skips any target whose IsJumping is set, so
+    // holding jump is a hold-to-dodge, not a one-shot.
+    bool jumping = false;
 
     float max_walk = 4.0f;
     float accel_time = 0.15f;
@@ -656,6 +661,7 @@ int main(int argc, char **argv) {
         ps.vertical_velocity = 0.0f;
         ps.grounded = true;
         ps.dead = false;
+        ps.jumping = false;               // ResetMovementState
         ps.attacking = false;
         if (have_player) set_anim(player, ps, "Standing", true);
         spawn_enemies(pak.spawn, pak.tuning, rng, enemies, pak.player_start.x);
@@ -1233,12 +1239,19 @@ int main(int argc, char **argv) {
         while (dyaw < -180.0f) dyaw += 360.0f;
         ps.yaw += dyaw * std::fmin(1.0f, ps.turn_damping * dt);
 
-        if (jump_held && ps.grounded && !ps.dead) {
-            ps.vertical_velocity = ps.jump_speed;
-            ps.grounded = false;
+        // ShouldJump(true) on the way down plays the clip once and raises the
+        // flag; ShouldJump(false) on release lowers it. So the sound fires per
+        // press, not per landing, and the flag tracks the button.
+        bool want_jump = jump_held && !ps.dead;
+        if (want_jump && !ps.jumping) {
             SDL_Log("JUMP");
             if (have_game) mixer.play(game.sound("jump"), 0.6f);
+            if (ps.grounded) {
+                ps.vertical_velocity = ps.jump_speed;
+                ps.grounded = false;
+            }
         }
+        ps.jumping = want_jump;
         if (!ps.grounded) {
             ps.vertical_velocity += ps.gravity * dt;
             ps.pos.y += ps.vertical_velocity * dt;
@@ -1287,24 +1300,39 @@ int main(int argc, char **argv) {
             // at once; only a follow-up waits currentAttackReadyTime first
             if (!ps.attack_applied && ps.attack_timer >= 0.0f) {
                 ps.attack_applied = true;
-                float dmg = ps.weapon == 0 ? rules.player_fist_damage
-                          : (ps.weapon == 1 ? rules.player_gun_damage
-                                            : rules.player_rifle_damage);
-                float range = ps.weapon == 0 ? rules.player_attack_range : 30.0f;
-                bool hit_any = false;
+                float dmg, range;
+                switch (ps.weapon) {
+                    case 1:  dmg = rules.gun_damage;   range = rules.gun_range;   break;
+                    case 2:  dmg = rules.rifle_damage; range = rules.rifle_range; break;
+                    default: dmg = rules.fist_damage;  range = rules.fist_range;  break;
+                }
+                // Weapon.Attack is a single Physics.Raycast down the facing
+                // direction: it damages the nearest actor within the weapon's
+                // effectiveRange and nothing behind it. Guns do not pierce.
+                Enemy *target = nullptr;
+                float best = range;
                 for (auto &en : enemies) {
                     if (!en.alive || en.state == MS_DEAD) continue;
                     float d = en.pos.x - ps.pos.x;
                     if (d * ps.facing < 0.0f) continue;         // behind us
-                    if (std::fabs(d) > range) continue;
+                    if (std::fabs(d) > best) continue;
+                    best = std::fabs(d);
+                    target = &en;
+                }
+                if (target) {
+                    Enemy &en = *target;
+                    float d = en.pos.x - ps.pos.x;
                     en.health -= dmg;
-                    hit_any = true;
                     en.hit_from_front = (en.facing * d) < 0.0f;
                     if (en.health <= 0.0f) {
                         en.state = MS_DEAD;
                         en.anim_time = 0.0f;
                         en.state_timer = 0.0f;
-                        ps.will_power += 25;
+                        // AttackSucceeded awards by type: patient 25, the other
+                        // two 50 apiece. 0 patient, 1 doctor, 2 orderly.
+                        ps.will_power += en.type == 0 ? rules.award_patient
+                                       : (en.type == 1 ? rules.award_doctor
+                                                       : rules.award_orderly);
                         if (have_game)
                             mixer.play(game.sound(en.type == 1 ? "death-female"
                                                                : "death-male"), 0.7f);
@@ -1325,10 +1353,9 @@ int main(int argc, char **argv) {
                             mixer.play(game.sound(en.type == 1 ? "scream-female"
                                                                : "scream-male"), 0.5f);
                     }
-                    if (ps.weapon == 0) break;                  // fists hit one
-                }
-                if (!hit_any && ps.weapon == 0 && have_game)
+                } else if (ps.weapon == 0 && have_game) {
                     mixer.play(game.sound("hit-miss"), 0.4f);
+                }
             }
             // WaitForSeconds(currentAttackRecoilTime * 0.45f) where recoil is
             // the loop clip's length, then Blend(..., 0f, 0.1f) to unwind it
@@ -1344,9 +1371,11 @@ int main(int argc, char **argv) {
             const EnemyTuning &et = pak.tuning[en.type < 3 ? en.type : 0];
             bool landed = update_enemy(en, et, rules, ps.pos.x,
                                        player_moving, ps.dead, dt);
-            if (landed && !ps.dead) {
-                // enemy fists: 1.25 base damage scaled by weaponDamageModifier
-                ps.health -= 1.25f * et.damage_modifier;
+            if (landed && !ps.dead && !ps.jumping) {
+                // Enemies swing the Fist, whose damage is 0.25, scaled by their
+                // own weaponDamageModifier (0.30 patient, 0.45 orderly, 0.60
+                // doctor). Weapon.Attack skips a target that IsJumping.
+                ps.health -= rules.enemy_fist_damage * et.damage_modifier;
                 ps.hurt_flash = 0.35f;
                 if (have_game) mixer.play(game.sound("hit-miss"), 0.35f);
                 if (ps.health <= 0.0f) {

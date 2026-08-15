@@ -98,19 +98,37 @@ struct EnemyAnimSet {
     int idle = 0, walk = 0, attack = 0, fhit = 0, bhit = 0, fdeath = 0, bdeath = 0;
 };
 
+// Everything here is transcribed from the decompiled C#, and every field cites
+// the line it came from. tools/check_constants.py re-parses those sources and
+// fails if this struct has drifted - the weapon table below was wrong for
+// months because nothing checked it.
 struct GameRules {
-    float player_max_health = 2.0f;
-    float player_walk = 4.0f;
-    float player_attack_range = 1.6f;
-    float player_fist_damage = 1.25f;
-    float player_gun_damage = 10.0f;
-    float player_rifle_damage = 20.0f;
+    float player_max_health = 2.0f;   // ActorController.maxHealth, per scene
+    float player_walk = 4.0f;         // ActorController.maxWalkVelocity, per scene
+
+    // WeaponFactory.cs:22-26. The constructor is
+    //   Weapon(type, automatic, effectiveRange, damage, defaultAmmo)
+    // so the 3rd argument is the raycast distance and the 4th is the damage.
+    // Reading those two the wrong way round is what gave the fist 1.25 damage
+    // (its range) and the rifle 20 (likewise).
+    float fist_range = 1.25f,  fist_damage = 0.25f;
+    float gun_range = 10.0f,   gun_damage = 0.4f;
+    float rifle_range = 20.0f, rifle_damage = 0.5f;
+    // Enemies carry the Fist too, scaled by their weaponDamageModifier.
+    float enemy_fist_damage = 0.25f;
+
+    // ActorController.AttackSucceeded, ActorController.cs:354-377
+    int award_patient = 25;
+    int award_doctor = 50;
+    int award_orderly = 50;
+
     float sprite_height = 2.8f;       // EnemyAnimationController.spriteHeight
     float sprite_ref_pixels = 133.0f;
     float active_radius = 26.0f;      // stand-in for EnemyManager's live window
-    // WeaponDropManager thresholds
+    // WeaponDropManager.DropNextWeapon
     int handgun_at = 400;
     int rifle_at = 1200;
+    float drop_timeout = 15.0f;       // WeaponDropManager.Update
 };
 
 static void spawn_enemies(const EnemySpawn &s, const EnemyTuning tuning[3], Rng &rng,
