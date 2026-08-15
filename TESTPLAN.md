@@ -28,7 +28,7 @@ Status key: **PASS** verified, **FAIL** verified broken, **OPEN** not yet checke
 |---|---|---|
 | B1 | "TOLERANCE LEVEL" + heart, top-left | **PASS** |
 | B2 | "WILL POWER POINTS" + digits, top-right | **PASS** |
-| B3 | Pause button, top-centre | **PASS** (drawn; not yet interactive) |
+| B3 | Pause button, top-centre | **PASS** - interactive: opens the Popsomp Hills pause card with Main Menu and Resume, and stops game time |
 | B4 | Left/up/right arrows, bottom-left | **PASS** (drawn, lit on input; not touch-interactive) |
 | B5 | Weapon icon + ATTACK, bottom-right | **PASS** |
 | B6 | Tolerance rises as health drops, shown as a percentage | **PASS** |
@@ -52,7 +52,7 @@ Smallest observed delta is **25**, and 50/75 appear frequently.
 
 | # | Check | Status |
 |---|---|---|
-| D1 | Corpses persist on the floor for the rest of the level | **PASS** - bodies now stay |
+| D1 | Corpses are recycled 4.5s after death, and at 15 units | **PASS** - was wrong in both directions: bodies used to stay for the whole level. `EnemyController.Update` recycles on distance first, then on the death timer once the 2s fade is done. |
 | D2 | Enemies approach, swing, then back off | **PASS** (EnemyController state machine ported) |
 | D3 | Enemy height relative to the player | **OPEN** - measure pixel heights in both |
 | D4 | Enemy mix per level matches the spawn frequencies | **OPEN** |

@@ -104,6 +104,7 @@ live, at the coordinates the original laid them out.
 | Jump | Space / W / Up | A | on-screen up arrow | up |
 | Attack | Ctrl or F | X | ATTACK button | OK or down |
 | Cycle weapon | Tab (or 1/2/3) | Y | - | - |
+| Pause | P | - | pause button | - |
 | Restart level | R | Back | - | - |
 | Toggle lighting | L | left shoulder | - | - |
 | Free camera | F1 (then WASD/QE, hold mouse to look) | - | - | - |
@@ -123,7 +124,9 @@ how that was established rather than guessed.
 
 Debug flags: `--free-cam`, `--anim <clip>`, `--auto-walk <s>`, `--auto-attack`,
 `--start-x <x>`, `--level <name>`, `--no-menu`, `--log-input`,
-`--screenshot out.ppm --shot-delay <s>`, `--no-audio`.
+`--pause-at <s>`, `--screenshot out.ppm --shot-delay <s>`, `--no-audio`.
+`--shot-delay`, `--max-time` and `--pause-at` are wall-clock: the pause screen
+sets `Time.timeScale = 0`, so game time stops with it.
 
 ## Automated end-to-end test
 

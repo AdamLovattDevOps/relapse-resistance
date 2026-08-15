@@ -454,6 +454,7 @@ int main(int argc, char **argv) {
     float auto_walk = 0.0f;   // debug: drive the stick right for N seconds
     bool backtrack = false;   // test: walk away from the forward exit
     bool log_input = false;   // name unmapped keys and pad buttons
+    float pause_at = -1.0f;   // debug: open the pause screen at this time
     bool auto_attack = false; // debug: swing continuously
     bool skip_menu = false;
     float start_x = 1e30f;   // debug: override the spawn
@@ -486,6 +487,8 @@ int main(int argc, char **argv) {
         else if (!std::strcmp(argv[i], "--auto-attack")) auto_attack = true;
         else if (!std::strcmp(argv[i], "--backtrack")) backtrack = true;
         else if (!std::strcmp(argv[i], "--log-input")) log_input = true;
+        else if (!std::strcmp(argv[i], "--pause-at") && i + 1 < argc)
+            pause_at = (float)atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--no-menu")) skip_menu = true;
         else if (!std::strcmp(argv[i], "--auto-start") && i + 1 < argc) auto_start = (float)atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--start-x") && i + 1 < argc) start_x = (float)atof(argv[++i]);
@@ -649,6 +652,7 @@ int main(int argc, char **argv) {
     std::vector<DoorState> door_states;
     bool pad_skip_prev = false;
     float elapsed = 0.0f;
+    float real_elapsed = 0.0f;   // wall clock, for the harness flags
     float forward_dir = 1.0f;     // which way this level progresses
     float level_shot_at = -1.0f;  // when to grab this level's screenshot
     std::string level_shot_name;
@@ -854,7 +858,8 @@ int main(int argc, char **argv) {
     // Touch input: the original is a touch game, and its button rects are the
     // ones GameController lays out. Fingers are tracked individually so
     // releasing one does not cancel another.
-    enum TouchButton { TB_NONE, TB_LEFT, TB_RIGHT, TB_UP, TB_ATTACK, TB_PAUSE, TB_PLAY };
+    enum TouchButton { TB_NONE, TB_LEFT, TB_RIGHT, TB_UP, TB_ATTACK, TB_PAUSE,
+                       TB_PLAY, TB_RESUME, TB_MAIN_MENU };
     struct HudRect { TouchButton id; float x, y, w, h; };
     static const HudRect HUD_BUTTONS[] = {
         {TB_LEFT,   10.25f, 266.25f,  44.0f, 44.0f},
@@ -863,6 +868,12 @@ int main(int argc, char **argv) {
         {TB_ATTACK,367.25f, 266.25f, 103.0f, 41.0f},
         {TB_PAUSE, 196.00f,  -0.25f,  89.0f, 31.0f},
     };
+    // ShowPauseScreen's own layout, at GameController's coordinates.
+    static const HudRect PAUSE_BUTTONS[] = {
+        {TB_MAIN_MENU, 204.25f, 150.25f, 72.0f, 16.0f},
+        {TB_RESUME,    214.25f, 200.25f, 52.0f, 16.0f},
+    };
+    bool paused = false;
     std::map<SDL_FingerID, TouchButton> fingers;
     int viewport[4] = {0, 0, width, height};
 
@@ -878,8 +889,13 @@ int main(int argc, char **argv) {
         float dt = (float)((now - prev) / (double)SDL_GetPerformanceFrequency());
         prev = now;
         if (dt > 0.1f) dt = 0.1f;
+        // Time.time does not advance while timeScale is 0, so `elapsed` is game
+        // time and freezes with the pause screen up. The harness clocks have to
+        // be wall time or a paused run would never time out or take its shot.
+        real_elapsed += dt;
+        if (paused) dt = 0.0f;      // Time.timeScale = 0
         elapsed += dt;
-        if (max_time > 0.0f && elapsed > max_time) {
+        if (max_time > 0.0f && real_elapsed > max_time) {
             SDL_Log("BOT: TIMEOUT after %.1fs", elapsed);
             running = false;
         }
@@ -907,6 +923,11 @@ int main(int argc, char **argv) {
                     hy >= 210.0f && hy <= 210.0f + 58.0f) return TB_PLAY;
                 return TB_NONE;
             }
+            if (paused) {
+                for (const auto &b : PAUSE_BUTTONS)
+                    if (hx >= b.x - 8.0f && hx <= b.x + b.w + 8.0f &&
+                        hy >= b.y - 8.0f && hy <= b.y + b.h + 8.0f) return b.id;
+            }
             for (const auto &b : HUD_BUTTONS) {
                 // a little slop, since fingers are bigger than 44 px
                 if (hx >= b.x - 8.0f && hx <= b.x + b.w + 8.0f &&
@@ -918,6 +939,7 @@ int main(int argc, char **argv) {
         SDL_Event e;
         bool attack_pressed = false, restart = false, start_pressed = false;
         bool relapsed = false;      // the death screen's Try Again, not a reload
+        bool pause_pressed = false, resume_pressed = false, to_main_menu = false;
         bool jump_pressed = false;   // edge-triggered, for tapped Up on a remote
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_QUIT) running = false;
@@ -962,6 +984,7 @@ int main(int argc, char **argv) {
                 else if (k == SDLK_UP) jump_pressed = true;
                 else if (k == SDLK_AC_BACK) running = false;
                 else if (k == SDLK_r) restart = true;   // debug: this level again
+                else if (k == SDLK_p) pause_pressed = true;
                 else if (k == SDLK_n) {          // debug: skip to the next level
                     for (const auto &ex : pak.exits) {
                         std::string next = ex.scene;
@@ -1062,6 +1085,13 @@ int main(int argc, char **argv) {
                     if (player_video.playing()) start_pressed = true;   // tap skips
                 }
             } else if (e.type == SDL_FINGERUP) {
+                // OnTouchUp is where the pause screen's buttons act
+                auto it = fingers.find(e.tfinger.fingerId);
+                if (it != fingers.end() && !in_menu) {
+                    if (it->second == TB_PAUSE) pause_pressed = true;
+                    else if (it->second == TB_RESUME) resume_pressed = true;
+                    else if (it->second == TB_MAIN_MENU) to_main_menu = true;
+                }
                 fingers.erase(e.tfinger.fingerId);
             } else if (e.type == SDL_MOUSEBUTTONDOWN && free_cam) {
                 mouse_look = true;
@@ -1132,6 +1162,30 @@ int main(int argc, char **argv) {
             ps.will_power = 0;
             load_level(level_name);
         }
+
+        // Pause, as GameController does it. The pause button only *enters* the
+        // pause screen: OnTouchUp unpauses on it solely when a cinematic is
+        // running, so otherwise you leave via Resume or Main Menu. Death
+        // suppresses the button entirely.
+        if (pause_at > 0.0f && real_elapsed >= pause_at && !paused && !in_menu) {
+            pause_at = -1.0f;
+            pause_pressed = true;
+        }
+        if (pause_pressed && !in_menu && !ps.dead) {
+            if (!paused) paused = true;
+            else if (in_cinematic) paused = false;
+        }
+        if (paused && resume_pressed) paused = false;
+        if (paused && to_main_menu) {
+            paused = false;
+            in_menu = true;
+            menu_time = 0.0f;
+            if (music_voice >= 0) mixer.stop(music_voice);
+            if (have_game)
+                music_voice = mixer.play(game.sound("menu-music-loop"),
+                                         0.7f * master_volume, true);
+        }
+        if (in_menu || ps.dead) paused = false;
 
         const Uint8 *keys = SDL_GetKeyboardState(nullptr);
 
@@ -1995,6 +2049,14 @@ int main(int argc, char **argv) {
                 if (wr)
                     draw(wicon, 367.25f - (10.0f + wr->w), 288.25f - wr->h / 2.0f);
                 if (ps.dead) draw("you_relapsed", 0, 64, 480, 196);
+                // ShowPauseScreen, at its own coordinates. Drawn over the HUD
+                // and, like the original, only ever while Playing - the death
+                // screen and the pause screen never coexist.
+                if (paused) {
+                    draw("paused_bg", 114.25f, 60.25f, 252, 199);
+                    draw("pbtn_main_menu", 204.25f, 150.25f, 72, 16);
+                    draw("pbtn_resume", 214.25f, 200.25f, 52, 16);
+                }
                 sprites.flush();
                 glEnable(GL_DEPTH_TEST);
             }
@@ -2067,7 +2129,7 @@ int main(int argc, char **argv) {
             }
         }
 
-        if (shot_path && elapsed >= shot_delay) {
+        if (shot_path && real_elapsed >= shot_delay) {
             int sw = 0, sh = 0;
             SDL_GL_GetDrawableSize(win, &sw, &sh);
             glPixelStorei(GL_PACK_ALIGNMENT, 1);

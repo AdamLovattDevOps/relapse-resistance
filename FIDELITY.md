@@ -28,6 +28,8 @@ everything hard-coded.
 | D11 | corpses persist for the level | **fixed** — recycled 4.5 s after death, and at 15 units |
 | D12 | Try Again reloaded the level | **fixed** — resets the run and returns to Level0 |
 | D13 | ElevatorDoorOpener missing | **fixed** |
+| D14 | `CameraFadeInOut` and `LoadingLevelController` "missing" | **nothing to port** — both are dead code in the shipped build |
+| D15 | Pause drawn but inert | **fixed** |
 | D10 | drop pickup and timeout | **timeout fixed**; tap-to-pick-up is a documented divergence |
 
 **D5** landed after all, on the instruction to go faithful. Jump is now what the
@@ -47,15 +49,30 @@ which it cannot have been. And the death screen's Try Again is not a level
 reload: it resets health, points and weapons and loads Level0, so relapsing
 costs the whole run.
 
+**D14 is a negative result, and the most useful kind.** Two of the three classes
+`COVERAGE.md` listed under "Missing outright" are never reached in the shipped
+game, so implementing them would have made the port *less* faithful, not more:
+
+- `CameraFadeInOut` is attached to no GameObject in any of the six levels or
+  `mainData`, and no other script references it. Nothing can ever call `FadeIn`.
+  The port having no transitions is correct.
+- `LoadingLevelController` lives on a `LoadingScreen` object that exists only in
+  `mainData` and ships **inactive**. Both sites that would show it are gutted:
+  `MainMenuController`'s PLAY handler has `if (loadingLevelScreen != null) { }`
+  and `GameController.Awake` has `loadingScreen = GameObject.Find("LoadingScreen");
+  if (!(loadingScreen == null)) { }` — empty bodies both. Level changes snapping
+  instantly is correct.
+
+Sixteen methods of apparent work that should not be done. Worth checking
+reachability before implementing anything else on the missing list: a class
+existing in the assembly says nothing about it running.
+
 ## Still open
 
 - **D7's MeshColliders.** Only BoxColliders are extracted. There is exactly one
   solid box in the game, so the room geometry still does not collide; in
   practice the exit triggers and level 1's LeftBarrier bound the player
   everywhere, but a proper solid-span bake off the room meshes is the real fix.
-- **`CameraFadeInOut`** (8 methods) and **`LoadingLevelController`** (8) remain
-  entirely unimplemented, so level changes still snap.
-- **Pause** is drawn and inert.
 - **`EminemAnimationController`** CrossFade blend times (0.3 s / 0.1 s) are
   still instant cuts, and the muzzle-flash random roll is missing.
 - **`TargetCameraFollower`**'s rotation slerp is approximated; only the

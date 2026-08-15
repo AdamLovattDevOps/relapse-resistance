@@ -12,9 +12,9 @@ Legend: **done** faithful · **partial** works but simplified · **missing** not
 |---|---|---|
 | ~~`IntroCinematic`~~ | **DONE.** Level0 opening: camera flies along the "Take 001" path (`camera1` position, `camera1_aim1` look-at, `camera1_up1` up), baked to a 30 Hz table at pack time; `room0_door` swings from 270° toward 70° after the level's 14 s delay with damping 4; the HUD fades out and the player is hidden, as `GameController` does. | Was the "missing video" after PLAY — it is a scripted camera move, not a movie file. |
 | ~~`RoomZeroAnimator`~~ | **DONE.** Pulses the TV material's `_Emission` (0.35 + cos(t*16 % pi) * 0.05) and flickers the cell light - first at 4.5s, then every 7-12s, two 0.15s flickers - driving the point light intensity, the wall colour and the fixture emission together. | - |
-| `LoadingLevelController` | The loading screen between levels: `loading_bg`, `loading_text`, and 16 `loading_dot` sprites cycling. All assets are extracted in `LoadAndExtrasAtlas`. | Level changes snap instantly. |
-| `CameraFadeInOut` | Fades the screen in/out over a duration (used on level entry/exit and death). | No transitions. |
-| `ElevatorDoorOpener` | Opens the elevator door when the player approaches (level 5 has the ivy-covered elevator). | Door never opens. |
+| ~~`LoadingLevelController`~~ | **DEAD CODE — nothing to port.** The `LoadingScreen` GameObject exists only in `mainData`, ships **inactive**, and both places that would show it have empty bodies: `MainMenuController`'s PLAY does `if (loadingLevelScreen != null) { }` and `GameController.Awake` does `loadingScreen = GameObject.Find("LoadingScreen"); if (!(loadingScreen == null)) { }`. It never appears in the shipped game. | None. Level changes snapping **is** faithful. |
+| ~~`CameraFadeInOut`~~ | **DEAD CODE — nothing to port.** Attached to no GameObject in any of the six levels or `mainData`, and referenced by no other script. | None. Having no transitions **is** faithful. |
+| ~~`ElevatorDoorOpener`~~ | **DONE.** Both panels slide 1.9 apart over 2s on `Mathf.SmoothStep` once the player is within `openDistance` (5) of `leftDoor`, closing again past it. One per level, always on the elevator at that level's forward exit. | - |
 
 ## Partial
 
@@ -22,7 +22,7 @@ Legend: **done** faithful · **partial** works but simplified · **missing** not
 |---|---|---|
 | `EminemAnimationController` | Clip playback, weapon meshes on the wrist joints, footstep/attack audio, **animation layers with upper-body mixing** (attack clips masked to `BackUpper_joint`, 11 of 34 joints, so the legs keep walking), **muzzle flashes** (`M16Blast` / `HandGunBlast`) | Remaining: `CrossFade` blend times (0.3 s / 0.1 s) are instant cuts; the random muzzle-flash roll | The original runs 5 layers: 0 `Standing`, 1 `WalkLoop` (speed = `walkSpeed` 1.5), 2 `Jump`, 3 attacks, 4 hits/death — and registers duplicate `…Upper` clips with `AddMixingTransform(upperBodyTransform)` where `upperBodyTransform = MainControl/RootControl/Root_joint/BackLower_joint/BackMiddle_joint/BackUpper_joint`. So shooting while walking plays the gun clip **on the upper body only** while the legs keep the walk cycle. The port plays one clip at a time. Also missing: `CrossFade` blending (0.3 s / 0.1 s), and the **muzzle flashes** (`M16Blast` / `HandGunBlast` renderers toggled on while firing, with a random roll applied each shot). |
 | `EnemyManager` | Per-level frequencies, counts, spawn range, z-plane | Enemy **pooling and streaming** — the original keeps a live population near the player and recycles enemies (`RecycleEnemy`), rather than the port's static spread. `levelProgression` unused. |
-| `GameController` | HUD, tolerance/will power, weapon icon, death screen, scene chain | **Pause** (button is drawn but inert; `Time.timeScale = 0`, pause background, Resume / Main Menu buttons). **Cinematic hosting** (`PlayCinematic`, hiding player renderers). **PlayerPrefs persistence** — the original carries `PlayerHealth`, `PlayerWillPowerPoints` and `PlayerWeapons` across levels; the port resets on transition. |
+| `GameController` | HUD, tolerance/will power, weapon icon, death screen, scene chain | ~~**Pause**~~ **done** - `Time.timeScale = 0`, the pause card, Resume and Main Menu. The pause button only enters the screen; `OnTouchUp` unpauses on it solely while a cinematic runs, so otherwise you leave via a button. **Cinematic hosting** (`PlayCinematic`, hiding player renderers). **PlayerPrefs persistence** — the original carries `PlayerHealth`, `PlayerWillPowerPoints` and `PlayerWeapons` across levels; the port resets on transition. |
 | `ActorController` | Walk with acceleration, turn damping, jump, attack, health, facing | Waypoint movement (`MoveToWaypoint`), the moonwalk attack state, `attackTagFilter` targeting, per-weapon `IsAbleToAttack` gating |
 | `TargetCameraFollower` | Follows the player, per-level x bounds | `targetDamping` / `maxTargetDamping` easing curve is approximated, not the original formula |
 | `WeaponDropManager` | 9mm at 400 points, M16 at 1200, one drop at a time, pickup | The drop **timeout** (`weaponTimeOut`) that despawns an uncollected weapon; billboard rotation toward the camera |
@@ -72,4 +72,5 @@ it is now implemented.
 3. ~~Scoring (25 per kill) and corpse persistence~~ — **done**.
 4. PlayerPrefs persistence across levels (health/weapons/points carry over).
 5. Pause screen (button is drawn but inert).
-6. Loading screen, camera fades, elevator door, enemy pooling.
+6. ~~Loading screen, camera fades~~ - both are dead code in the shipped build;
+   ~~elevator door~~, ~~enemy pooling~~ - done. See FIDELITY.md for what is left.

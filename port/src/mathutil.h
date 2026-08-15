@@ -120,6 +120,7 @@ struct Vec3 { float x, y, z; };
 // and frame the same way. `vel` is the caller's persistent state.
 static inline float smooth_damp(float current, float target, float &vel,
                                 float smooth_time, float max_speed, float dt) {
+    if (dt <= 0.0f) return current;    // Time.timeScale == 0, i.e. paused
     smooth_time = std::fmax(0.0001f, smooth_time);
     float omega = 2.0f / smooth_time;
     float x = omega * dt;
