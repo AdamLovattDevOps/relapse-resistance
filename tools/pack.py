@@ -18,7 +18,7 @@ import sys
 from PIL import Image
 
 MAGIC = b"RRPK"
-VERSION = 13
+VERSION = 14
 NAME_LEN = 64
 
 
@@ -325,7 +325,11 @@ def main(assets_dir, meshes_dir, level, out_path):
     # enemy spawning and the level exit, straight from the decoded components
     enemy = {"patientFrequency": 0.0, "orderlyFrequency": 0.0,
              "doctorFrequency": 0.0, "minEnemyCount": 0, "maxEnemyCount": 0,
-             "spawnMinX": 0.0, "spawnMaxX": 0.0, "zPlane": -6.0}
+             "spawnMinX": 0.0, "spawnMaxX": 0.0, "zPlane": -6.0,
+             # 0 LeftToRight, 1 RightToLeft. Picks which side of the viewport
+             # SpawnRandomEnemies fills first, and which end of [spawnMinX,
+             # spawnMaxX] counts as "no progress" for the difficulty ramp.
+             "levelProgression": 0}
     exits = []          # levels 2-5 have one at each end
     # Each level carries three enemy prefabs - patient, doctor, orderly - each
     # with its own EnemyController and ActorController. Pair them by GameObject
@@ -491,11 +495,12 @@ def main(assets_dir, meshes_dir, level, out_path):
                             follow["targetDamping"], follow["maxTargetDamping"],
                             follow["minPositionX"], follow["maxPositionX"],
                             follow["minTargetX"], follow["maxTargetX"]))
-        f.write(struct.pack("<3f2i3f",
+        f.write(struct.pack("<3f2i3fi",
                             enemy["patientFrequency"], enemy["orderlyFrequency"],
                             enemy["doctorFrequency"],
                             int(enemy["minEnemyCount"]), int(enemy["maxEnemyCount"]),
-                            enemy["spawnMinX"], enemy["spawnMaxX"], enemy["zPlane"]))
+                            enemy["spawnMinX"], enemy["spawnMaxX"], enemy["zPlane"],
+                            int(enemy["levelProgression"])))
         lo_x, hi_x = 1e30, -1e30
         for _n, mi, _mat, m, vis in nodes:
             if mi < 0 or not vis:
@@ -545,7 +550,8 @@ def main(assets_dir, meshes_dir, level, out_path):
           f"camera at ({cam_world[12]:.2f}, {cam_world[13]:.2f}, {cam_world[14]:.2f})")
     print(f"  enemies   {enemy['minEnemyCount']}-{enemy['maxEnemyCount']} on "
           f"x[{enemy['spawnMinX']}, {enemy['spawnMaxX']}] z={enemy['zPlane']}  "
-          f"freq p/o/d {enemy['patientFrequency']}/{enemy['orderlyFrequency']}/{enemy['doctorFrequency']}")
+          f"freq p/o/d {enemy['patientFrequency']}/{enemy['orderlyFrequency']}/{enemy['doctorFrequency']}"
+          f"  {'left-to-right' if not enemy['levelProgression'] else 'right-to-left'}")
     for pos, scene, half in exits:
         print(f"  exit      x={pos[0]:7.2f} +/-{half:.2f} -> {scene!r}")
     for lo, hi in barriers:

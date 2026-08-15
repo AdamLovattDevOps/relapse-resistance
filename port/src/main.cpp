@@ -120,7 +120,7 @@ static bool load_pak(const char *path, Pak &out) {
     c.read_bytes(magic, 4);
     if (std::memcmp(magic, "RRPK", 4) != 0) { SDL_Log("%s: bad magic", path); return false; }
     uint32_t version = c.read<uint32_t>();
-    if (version != 13) { SDL_Log("%s: unsupported version %u", path, version); return false; }
+    if (version != 14) { SDL_Log("%s: unsupported version %u", path, version); return false; }
 
     uint32_t n = c.read<uint32_t>();
     out.textures.resize(n);
@@ -181,6 +181,7 @@ static bool load_pak(const char *path, Pak &out) {
     out.spawn.min_x = c.read<float>();
     out.spawn.max_x = c.read<float>();
     out.spawn.z_plane = c.read<float>();
+    out.spawn.progression = c.read<int32_t>();
     out.level_min_x = c.read<float>();
     out.level_max_x = c.read<float>();
     uint32_t nexits = c.read<uint32_t>();
@@ -374,8 +375,6 @@ struct PlayerState {
     float move_dir = 0.0f;     // ActorController.direction, as -1 / 0 / +1
     float facing = 1.0f;
     float yaw = 0.0f;
-    float vertical_velocity = 0.0f;
-    bool grounded = true;
     float ground_y = 0.0f;
     // ActorController.jumping is simply "the up button is down": ShouldJump(true)
     // on touch-down, ShouldJump(false) on touch-up or cancel, and nothing else
@@ -386,8 +385,6 @@ struct PlayerState {
     float max_walk = 4.0f;
     float accel_time = 0.15f;
     float turn_damping = 10.0f;
-    float jump_speed = 5.2f;
-    float gravity = -14.0f;
 
     float health = 2.0f;
     int will_power = 0;
@@ -615,7 +612,9 @@ int main(int argc, char **argv) {
     float menu_time = 0.0f;
     Pak pak;
     PlayerState ps;
-    std::vector<Enemy> enemies;
+    std::vector<Enemy> enemies;        // the pool, 6 per type
+    float enemy_spawn_timer = 0.0f;
+    float next_enemy_spawn_time = 2.0f;
     WeaponDrop drop;
     bool has_handgun = false, has_rifle = false;
     EnemyAnimSet anim_set[3];
@@ -676,13 +675,13 @@ int main(int argc, char **argv) {
         ps.walk_speed = 0.0f;
         ps.walk_accel = 0.0f;
         ps.move_dir = 0.0f;
-        ps.vertical_velocity = 0.0f;
-        ps.grounded = true;
         ps.dead = false;
         ps.jumping = false;               // ResetMovementState
         ps.attacking = false;
         if (have_player) set_anim(player, ps, "Standing", true);
-        spawn_enemies(pak.spawn, pak.tuning, rng, enemies, pak.player_start.x);
+        init_enemy_pool(enemies);          // EnemyManager.Awake, all inactive
+        enemy_spawn_timer = 0.0f;
+        next_enemy_spawn_time = 2.0f;      // EnemyManager.nextEnemySpawnTime
         drop = WeaponDrop{};
         cam = {pak.camera_world.m[12], pak.camera_world.m[13], pak.camera_world.m[14]};
         cam_vel_x = 0.0f;
@@ -761,6 +760,10 @@ int main(int argc, char **argv) {
         SDL_Log("LEVEL %s at %.1fs: %lu nodes, %lu enemies, %lu exits",
                 name.c_str(), elapsed, (unsigned long)pak.nodes.size(),
                 (unsigned long)enemies.size(), (unsigned long)pak.exits.size());
+        SDL_Log("  spawn x[%.0f, %.0f] %d-%d live, %s",
+                pak.spawn.min_x, pak.spawn.max_x, pak.spawn.min_count,
+                pak.spawn.max_count,
+                pak.spawn.progression == 0 ? "left-to-right" : "right-to-left");
         return true;
     };
 
@@ -1073,7 +1076,7 @@ int main(int argc, char **argv) {
             } else if (!pacifist && !in_cinematic && !walking_to_waypoint
                        && !ps.attacking && bot_attack_cooldown <= 0.0f) {
                 for (const auto &en : enemies) {
-                    if (!en.alive || en.state == MS_DEAD) continue;
+                    if (!en.in_use || !en.alive || en.state == MS_DEAD) continue;
                     float d = (en.pos.x - ps.pos.x) * forward_dir;
                     if (d > 0.0f && d < 2.0f) {
                         attack_pressed = true;
@@ -1203,7 +1206,7 @@ int main(int argc, char **argv) {
             // A person stops to fight, so the bot has to as well - otherwise
             // "a pass means a person can do the same" stops being true.
             for (const auto &en : enemies) {
-                if (!en.alive || en.state == MS_DEAD) continue;
+                if (!en.in_use || !en.alive || en.state == MS_DEAD) continue;
                 float d = (en.pos.x - ps.pos.x) * forward_dir;
                 if (d > 0.0f && d < rules.fist_range) { axis = 0.0f; break; }
             }
@@ -1287,24 +1290,20 @@ int main(int argc, char **argv) {
         if (want_jump && !ps.jumping) {
             SDL_Log("JUMP");
             if (have_game) mixer.play(game.sound("jump"), 0.6f);
-            if (ps.grounded) {
-                ps.vertical_velocity = ps.jump_speed;
-                ps.grounded = false;
-            }
         }
         ps.jumping = want_jump;
-        if (!ps.grounded) {
-            ps.vertical_velocity += ps.gravity * dt;
-            ps.pos.y += ps.vertical_velocity * dt;
-            if (ps.pos.y <= ps.ground_y) {
-                ps.pos.y = ps.ground_y;
-                ps.vertical_velocity = 0.0f;
-                ps.grounded = true;
-            }
-        }
+        // There is no vertical motion to apply. ActorController.Update ends
+        // with, unconditionally and every frame,
+        //     transform.position = new Vector3(position.x, 0f, clampedZPlane)
+        // so the actor is pinned to the floor, and ShouldJump does nothing but
+        // raise the flag and play the clip. The jump is an animation and a
+        // sound; what it is *for* is Weapon.Attack skipping a target that
+        // IsJumping. The port used to fly a 5.2/-14.0 ballistic arc here, which
+        // was invented whole.
+        ps.pos.y = ps.ground_y;
 
         // footsteps track walking speed
-        if (ps.grounded && std::fabs(ps.velocity_x) > 0.5f && have_game && !ps.dead) {
+        if (std::fabs(ps.velocity_x) > 0.5f && have_game && !ps.dead) {
             ps.step_timer -= dt * std::fabs(ps.velocity_x) / ps.max_walk;
             if (ps.step_timer <= 0.0f) {
                 ps.step_timer = 0.32f;
@@ -1353,7 +1352,7 @@ int main(int argc, char **argv) {
                 Enemy *target = nullptr;
                 float best = range;
                 for (auto &en : enemies) {
-                    if (!en.alive || en.state == MS_DEAD) continue;
+                    if (!en.in_use || !en.alive || en.state == MS_DEAD) continue;
                     float d = en.pos.x - ps.pos.x;
                     if (d * ps.facing < 0.0f) continue;         // behind us
                     if (std::fabs(d) > best) continue;
@@ -1409,8 +1408,22 @@ int main(int argc, char **argv) {
         // EnemyController's Advancing check reads playerController.IsMoving,
         // which is the movingLeft/movingRight flags, not a speed threshold.
         bool player_moving = ps.move_dir != 0.0f || walking_to_waypoint;
+        if (!in_menu && !in_cinematic) {
+            // ViewportToWorldPoint(0|1, 0.5, depth): the camera's half extent at
+            // the enemy z-plane, which is where SpawnRandomEnemies measures the
+            // screen edges it drops enemies just outside of.
+            float depth = std::fabs(pak.spawn.z_plane - cam.z);
+            float vfov = 60.0f * 3.14159265f / 180.0f;
+            float spawn_aspect = widescreen
+                                     ? (float)width / (float)(height ? height : 1)
+                                     : 480.0f / 320.0f;
+            float half_width = std::tan(vfov * 0.5f) * depth * spawn_aspect;
+            update_enemy_manager(pak.spawn, pak.tuning, rng, enemies, ps.pos.x,
+                                 cam.x, half_width, enemy_spawn_timer,
+                                 next_enemy_spawn_time, dt);
+        }
         for (auto &en : enemies) {
-            if (!en.alive) continue;
+            if (!en.in_use || !en.alive) continue;
             const EnemyTuning &et = pak.tuning[en.type < 3 ? en.type : 0];
             bool landed = update_enemy(en, et, rules, ps.pos.x,
                                        player_moving, ps.dead, dt);
@@ -1471,7 +1484,7 @@ int main(int argc, char **argv) {
                 // punch to its first frame, so it read as a raised guard.
                 bool full_body_attack = ps.attacking && !moving;
                 if (!full_body_attack) {
-                    if (!ps.grounded) set_anim(player, ps, "Jump");
+                    if (ps.jumping) set_anim(player, ps, "Jump");
                     else if (moving) set_anim(player, ps, "WalkLoop");
                     else set_anim(player, ps, "Standing");
                 }
@@ -1788,11 +1801,11 @@ int main(int argc, char **argv) {
                 if (!atlas) continue;
                 bool any = false;
                 for (auto &en : enemies)
-                    if (en.alive && en.type == type) { any = true; break; }
+                    if (en.in_use && en.alive && en.type == type) { any = true; break; }
                 if (!any) continue;
                 sprites.begin(viewproj, atlas->texture.id);
                 for (auto &en : enemies) {
-                    if (!en.alive || en.type != type) continue;
+                    if (!en.in_use || !en.alive || en.type != type) continue;
                     std::string frame = enemy_frame(en, anim_set[type], 14.0f);
                     const SpriteRect *r = atlas->find(frame);
                     if (!r) continue;

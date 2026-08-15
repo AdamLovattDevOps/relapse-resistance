@@ -19,7 +19,14 @@ struct EnemySpawn {
     float patient_freq = 0, orderly_freq = 0, doctor_freq = 0;
     int32_t min_count = 0, max_count = 0;
     float min_x = 0, max_x = 0, z_plane = -6.0f;
+    int32_t progression = 0;   // 0 LeftToRight, 1 RightToLeft
 };
+
+// EnemyManager keeps six of each type and recycles them; nothing is ever
+// created mid-level. inUseEnemyCount is what the spawn logic throttles on, so
+// the pool size is a real gameplay constant and not an implementation detail.
+static const int POOL_PER_TYPE = 6;
+static const int ENEMY_POOL = POOL_PER_TYPE * 3;
 
 struct EnemyTuning {
     float spot_distance = 4.0f;
@@ -38,6 +45,8 @@ enum MicroState {
 };
 
 struct Enemy {
+    bool in_use = false;     // GameObject.active: a free pool slot when false
+    float death_timer = 0.0f;   // EnemyController.deathRecycleTimer
     int type = 0;            // 0 patient, 1 doctor, 2 orderly
     Vec3 pos{};
     float facing = -1.0f;
@@ -124,40 +133,130 @@ struct GameRules {
 
     float sprite_height = 2.8f;       // EnemyAnimationController.spriteHeight
     float sprite_ref_pixels = 133.0f;
-    float active_radius = 26.0f;      // stand-in for EnemyManager's live window
+    // EnemyController.Update recycles at 15 units, and a corpse 4.5 s after
+    // death once EnemyAnimationController.DoneDying (a 2 s fade) is true.
+    float recycle_distance = 15.0f;
+    float corpse_recycle_time = 4.5f;
+    float corpse_fade_time = 2.0f;
     // WeaponDropManager.DropNextWeapon
     int handgun_at = 400;
     int rifle_at = 1200;
     float drop_timeout = 15.0f;       // WeaponDropManager.Update
 };
 
-static void spawn_enemies(const EnemySpawn &s, const EnemyTuning tuning[3], Rng &rng,
-                          std::vector<Enemy> &out, float player_x) {
-    out.clear();
-    if (s.max_count <= 0 || s.max_x <= s.min_x) return;
-    int count = s.min_count;
-    if (s.max_count > s.min_count)
-        count += (int)(rng.unit() * (float)(s.max_count - s.min_count + 1));
-    // the original streams a live population; spread several across the level
-    // so walking forward keeps meeting them
-    int total = count * 4;
-    float total_freq = s.patient_freq + s.orderly_freq + s.doctor_freq;
-    for (int i = 0; i < total; i++) {
-        Enemy e;
-        float pick = rng.unit() * (total_freq > 0 ? total_freq : 1.0f);
-        if (total_freq <= 0.0f) e.type = 0;
-        else if (pick < s.patient_freq) e.type = 0;
-        else if (pick < s.patient_freq + s.doctor_freq) e.type = 1;
-        else e.type = 2;
-        float x = rng.range(s.min_x, s.max_x);
-        for (int guard = 0; guard < 8 && std::fabs(x - player_x) < 9.0f; guard++)
-            x = rng.range(s.min_x, s.max_x);
-        e.pos = {x, 0.0f, s.z_plane};
-        e.health = tuning[e.type < 3 ? e.type : 0].max_health;
-        e.state = MS_INITIAL;
-        e.anim_time = rng.unit() * 2.0f;
-        out.push_back(e);
+// EnemyManager.Awake: six of each type, parented and left inactive. Slot i
+// belongs to type i / POOL_PER_TYPE for the whole level, exactly as the
+// original's three fixed-size arrays do.
+static void init_enemy_pool(std::vector<Enemy> &pool) {
+    pool.assign(ENEMY_POOL, Enemy{});
+    for (int i = 0; i < ENEMY_POOL; i++) {
+        pool[i].type = i / POOL_PER_TYPE;
+        pool[i].in_use = false;
     }
+}
+
+// EnemyManager.SpawnEnemy: start at a random slot of the right type and take
+// the first free one, wrapping. All six in use means no spawn - the original
+// logs "enemies of specified type are all in use" and returns null.
+static Enemy *spawn_enemy(std::vector<Enemy> &pool, int type, Rng &rng,
+                          const EnemyTuning tuning[3], float x, float facing,
+                          float z_plane) {
+    if (type < 0 || type > 2) return nullptr;
+    int base = type * POOL_PER_TYPE;
+    int start = (int)(rng.unit() * (float)(POOL_PER_TYPE - 1));
+    if (start < 0) start = 0;
+    if (start >= POOL_PER_TYPE) start = POOL_PER_TYPE - 1;
+    for (int n = 0; n < POOL_PER_TYPE; n++) {
+        Enemy &e = pool[base + (start + n) % POOL_PER_TYPE];
+        if (e.in_use) continue;
+        int t = e.type;
+        e = Enemy{};                       // SendMessage("Reset")
+        e.type = t;
+        e.in_use = true;
+        e.pos = {x, 0.0f, z_plane};
+        e.facing = facing;
+        e.health = tuning[t].max_health;
+        e.state = MS_INITIAL;
+        return &e;
+    }
+    return nullptr;
+}
+
+// EnemyManager.SpawnRandomEnemy: one draw against the cumulative frequency
+// ranges built in Start. The bands are patient, orderly, doctor; the port's
+// type indices are patient 0, doctor 1, orderly 2.
+static int pick_enemy_type(const EnemySpawn &s, Rng &rng) {
+    float total = s.patient_freq + s.orderly_freq + s.doctor_freq;
+    if (total <= 0.0f) return 0;
+    float v = rng.unit();
+    float patient = s.patient_freq / total;
+    float orderly = patient + s.orderly_freq / total;
+    if (v <= patient) return 0;
+    if (v <= orderly) return 2;
+    return 1;
+}
+
+// EnemyManager.SpawnRandomEnemies: fill from just outside the viewport,
+// alternating sides and stepping 1.5 further out each time. `half_width` is
+// the camera's half extent at the enemy z-plane, so the two edges are
+// ViewportToWorldPoint(0|1, 0.5, depth).x -/+ 1.
+static void spawn_wave(const EnemySpawn &s, const EnemyTuning tuning[3], Rng &rng,
+                       std::vector<Enemy> &pool, int count, float cam_x,
+                       float half_width, float player_x) {
+    float left = cam_x - half_width - 1.0f;
+    float right = cam_x + half_width + 1.0f;
+    bool from_left = s.progression != 0;         // RightToLeft fills from the left
+    // The original raycasts from the player along that direction and flips if
+    // it hits an enemy first, so a wave does not pile up on a side that is
+    // already occupied.
+    for (const auto &e : pool) {
+        if (!e.in_use || !e.alive || e.state == MS_DEAD) continue;
+        if ((from_left && e.pos.x < player_x) || (!from_left && e.pos.x > player_x)) {
+            from_left = !from_left;
+            break;
+        }
+    }
+    for (int i = 0; i < count; i++) {
+        float x, facing;
+        if (from_left) { x = left;  left -= 1.5f;  facing = 1.0f; }
+        else           { x = right; right += 1.5f; facing = -1.0f; }
+        spawn_enemy(pool, pick_enemy_type(s, rng), rng, tuning, x, facing, s.z_plane);
+        from_left = !from_left;
+    }
+}
+
+// EnemyManager.Update. The live population is throttled against how far along
+// the level the player is, and respawns speed up as that approaches 1.
+static void update_enemy_manager(const EnemySpawn &s, const EnemyTuning tuning[3],
+                                 Rng &rng, std::vector<Enemy> &pool, float player_x,
+                                 float cam_x, float half_width,
+                                 float &spawn_timer, float &next_spawn_time,
+                                 float dt) {
+    if (player_x < s.min_x || player_x > s.max_x) return;
+    if (s.max_x == s.min_x) return;
+    float value = s.progression == 0
+                      ? std::fabs((player_x - s.min_x) / (s.max_x - s.min_x))
+                      : std::fabs((player_x - s.max_x) / (s.min_x - s.max_x));
+    value = std::fmax(0.0f, std::fmin(1.0f, value));
+
+    int in_use = 0;
+    for (const auto &e : pool) if (e.in_use) in_use++;
+
+    int lo = std::max(1, (int)std::lround(value * (float)s.min_count));
+    int hi = std::max(1, (int)std::lround(value * (float)s.max_count));
+    if (in_use >= hi) return;
+
+    spawn_timer += dt;
+    if (spawn_timer < next_spawn_time) return;
+    // Random.Range(int, int) is exclusive of the upper bound.
+    int a = lo;
+    if (hi > lo) a = lo + (int)(rng.unit() * (float)(hi - lo));
+    int room = s.max_count - in_use;
+    if (a > room) a = room;
+    if (a > 0) spawn_wave(s, tuning, rng, pool, a, cam_x, half_width, player_x);
+    next_spawn_time = rng.range(1.0f + (1.0f - value) * 1.5f,
+                                2.0f + (1.0f - value) * 1.5f);
+    spawn_timer = 0.0f;
 }
 
 // Advance one enemy. Returns true if it lands an attack on the player this
@@ -165,15 +264,30 @@ static void spawn_enemies(const EnemySpawn &s, const EnemyTuning tuning[3], Rng 
 static bool update_enemy(Enemy &e, const EnemyTuning &t, const GameRules &rules,
                          float player_x, bool player_moving, bool player_dead,
                          float dt) {
+    if (!e.in_use) return false;
     e.anim_time += dt;
     e.state_timer += dt;
     if (!e.alive) return false;
 
-    if (e.state == MS_DEAD) return false;   // bodies persist, as in the original
-
     float dx = player_x - e.pos.x;
     float dist = std::fabs(dx);
-    if (dist > rules.active_radius) { e.moving = false; return false; }
+
+    // EnemyController.Update, in its own order: distance recycle first, then
+    // the death timer, and only then the state machine.
+    if (dist >= rules.recycle_distance) { e.in_use = false; e.moving = false; return false; }
+
+    if (e.state == MS_DEAD) {
+        // Corpses do not persist for the level. deathRecycleTimer runs to 4.5 s
+        // and the slot goes back to the pool once DoneDying - a 2 s fade - is
+        // also true, so a body is visible for a few seconds and then gone.
+        e.death_timer += dt;
+        e.fade = std::fmax(0.0f, 1.0f - e.death_timer / rules.corpse_fade_time);
+        if (e.death_timer >= rules.corpse_recycle_time
+            && e.death_timer >= rules.corpse_fade_time)
+            e.in_use = false;
+        e.moving = false;
+        return false;
+    }
     if (player_dead) { e.moving = false; return false; }
 
     if (e.state == MS_HIT) {
