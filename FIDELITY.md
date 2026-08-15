@@ -467,12 +467,21 @@ Two ways to strengthen the dynamic side without a device:
   have caught D1 and D2 immediately, and it is the single highest-value thing
   you could add to the harness.
 
-Running the original for real is the only thing that beats this, and it is
-harder than it looks: the Mach-O is armv6 with `cryptid = 0`, so it disassembles
-freely but needs period hardware — an iPhone 3G/3GS or equivalent — since armv6
-was dropped from the toolchain long ago and the simulator builds are x86 and not
-in the IPA. Worth attempting only if you want to settle behavioural questions
-the assembly genuinely leaves open, and after this audit that list is short.
+**Running the original is not available.** No emulator will run this IPA — that
+has been tried, and it is the reason this project exists as a decompilation
+rather than a compatibility shim. The Mach-O is armv6 with `cryptid = 0`, so it
+disassembles freely, but disassembling is not executing: armv6 left the
+toolchain long ago, the IPA carries no x86 simulator slice, and period hardware
+is the only path left. Do not plan verification around getting it running, and
+do not re-propose touchHLE or similar — the container in this environment is
+evidence it was already attempted, not evidence it works.
+
+That is what makes the static tier load-bearing rather than merely convenient.
+There is no oracle to fall back on: the decompiled C# *is* the ground truth, the
+video is the only dynamic evidence there will ever be, and anything neither
+settles has to be recorded as an open question rather than quietly guessed. All
+ten defects above were settled statically, which is the argument for spending
+effort on citations and drift checks over anything else.
 
 **Legally.** Distinct from technical fidelity, and currently handled correctly:
 no game content in the repo, tools that require the user to supply their own
