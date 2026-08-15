@@ -18,7 +18,7 @@ import sys
 from PIL import Image
 
 MAGIC = b"RRPK"
-VERSION = 12
+VERSION = 13
 NAME_LEN = 64
 
 
@@ -297,6 +297,20 @@ def main(assets_dir, meshes_dir, level, out_path):
               "minTargetX": -1e30, "maxTargetX": 1e30}
     mb_path = os.path.join(assets_dir, "monobehaviours.json")
     mb = json.load(open(mb_path)) if os.path.exists(mb_path) else {}
+    # BoxColliders, from collider_export.py. Triggers give each level exit its
+    # real volume; the one solid box in the game is level 1's LeftBarrier.
+    col_path = os.path.join(assets_dir, "colliders.json")
+    colliders = json.load(open(col_path)) if os.path.exists(col_path) else {}
+    box_by_go = {}
+    for c in colliders.get(level, []):
+        box_by_go[c["game_object"][1]] = c
+
+    def box_world_x(box, m):
+        """(centre_x, half_extent_x) of a BoxCollider under world matrix m."""
+        c, sz = box["center"], box["size"]
+        cx = m[0] * c[0] + m[4] * c[1] + m[8] * c[2] + m[12]
+        half = 0.5 * sum(abs(m[col * 4]) * sz[col] for col in range(3))
+        return cx, half
     if mb:
         for b in mb.get(level, {}).get("behaviours", []):
             if b.get("script_class") == "TargetCameraFollower" and b.get("fields"):
@@ -335,11 +349,30 @@ def main(assets_dir, meshes_dir, level, out_path):
                   and fields.get("attackTagFilter") == "Player"):
                 actor_by_go[b["game_object"][1]] = fields
             elif b.get("script_class") == "LevelExitTrigger":
-                tp = tr_of_go.get(b["game_object"][1])
+                gp = b["game_object"][1]
+                tp = tr_of_go.get(gp)
                 w = world.get(tp)
                 if w:
-                    exits.append(((w[12], w[13], w[14]),
-                                  fields.get("nextSceneName", "")))
+                    # OnTriggerEnter needs a real overlap. The exit volumes are
+                    # 10 x 6 x 2 boxes, and the ones on rotated elevators put
+                    # the long side down z, so the half-extent along x is 1.
+                    box = box_by_go.get(gp)
+                    cx, half = box_world_x(box, w) if box else (w[12], 2.0)
+                    exits.append(((cx, w[13], w[14]),
+                                  fields.get("nextSceneName", ""), half))
+
+    # Solid BoxColliders bound where the player may walk. Only level 1 has one
+    # - LeftBarrier, the invisible wall stopping you walking back off the start
+    # - because every other level puts a MainMenu exit trigger there instead.
+    barriers = []
+    for gp, box in box_by_go.items():
+        if box["is_trigger"]:
+            continue
+        m = world.get(tr_of_go.get(gp))
+        if not m:
+            continue
+        cx, half = box_world_x(box, m)
+        barriers.append((cx - half, cx + half))
 
     for gp, ctrl in ctrl_by_go.items():
         t = int(ctrl.get("enemyType", 0))
@@ -476,9 +509,13 @@ def main(assets_dir, meshes_dir, level, out_path):
             lo_x, hi_x = 0.0, 0.0
         f.write(struct.pack("<2f", lo_x, hi_x))
         f.write(struct.pack("<I", len(exits)))
-        for pos, scene in exits:
+        for pos, scene, half in exits:
             f.write(struct.pack("<3f", *pos))
+            f.write(struct.pack("<f", half))
             f.write(name_bytes(scene))
+        f.write(struct.pack("<I", len(barriers)))
+        for lo, hi in barriers:
+            f.write(struct.pack("<2f", lo, hi))
         f.write(struct.pack("<4f", *ambient))
         f.write(struct.pack("<I", len(lights)))
         for L in lights:
@@ -509,8 +546,10 @@ def main(assets_dir, meshes_dir, level, out_path):
     print(f"  enemies   {enemy['minEnemyCount']}-{enemy['maxEnemyCount']} on "
           f"x[{enemy['spawnMinX']}, {enemy['spawnMaxX']}] z={enemy['zPlane']}  "
           f"freq p/o/d {enemy['patientFrequency']}/{enemy['orderlyFrequency']}/{enemy['doctorFrequency']}")
-    for pos, scene in exits:
-        print(f"  exit      x={pos[0]:7.2f} -> {scene!r}")
+    for pos, scene, half in exits:
+        print(f"  exit      x={pos[0]:7.2f} +/-{half:.2f} -> {scene!r}")
+    for lo, hi in barriers:
+        print(f"  barrier   x[{lo:7.2f}, {hi:7.2f}]")
     for t, label in ((0, "patient"), (1, "doctor"), (2, "orderly")):
         a = per_type[t]
         print(f"  enemy {label:8} hp={a['maxHealth']:.2f} dmg={a['weaponDamageModifier']:.2f} "

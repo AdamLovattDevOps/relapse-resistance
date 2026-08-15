@@ -71,8 +71,14 @@ struct Pak {
         int type;            // 0 spot, 1 directional, 2 point
     };
     std::vector<SceneLight> lights;
-    struct LevelExit { Vec3 pos; std::string scene; };
+    // half_x is the trigger box's real half-extent along world x. The volumes
+    // are 10 x 6 x 2 and the elevators they sit on are rotated a quarter turn,
+    // so the long side runs down z and this is 1.0, not 5.0.
+    struct LevelExit { Vec3 pos; float half_x; std::string scene; };
     std::vector<LevelExit> exits;
+    // Solid BoxColliders: world-space x spans the player cannot cross.
+    struct Barrier { float lo, hi; };
+    std::vector<Barrier> barriers;
     EnemyTuning tuning[3];      // patient, doctor, orderly
     // IntroCinematic: baked camera table (position, look-at, up per sample)
     std::vector<float> cine;
@@ -114,7 +120,7 @@ static bool load_pak(const char *path, Pak &out) {
     c.read_bytes(magic, 4);
     if (std::memcmp(magic, "RRPK", 4) != 0) { SDL_Log("%s: bad magic", path); return false; }
     uint32_t version = c.read<uint32_t>();
-    if (version != 12) { SDL_Log("%s: unsupported version %u", path, version); return false; }
+    if (version != 13) { SDL_Log("%s: unsupported version %u", path, version); return false; }
 
     uint32_t n = c.read<uint32_t>();
     out.textures.resize(n);
@@ -181,8 +187,12 @@ static bool load_pak(const char *path, Pak &out) {
     out.exits.resize(nexits);
     for (auto &e : out.exits) {
         e.pos = {c.read<float>(), c.read<float>(), c.read<float>()};
+        e.half_x = c.read<float>();
         e.scene = c.read_name();
     }
+    uint32_t nbar = c.read<uint32_t>();
+    out.barriers.resize(nbar);
+    for (auto &b : out.barriers) { b.lo = c.read<float>(); b.hi = c.read<float>(); }
     for (int i = 0; i < 4; i++) out.ambient[i] = c.read<float>();
     uint32_t nlights = c.read<uint32_t>();
     out.lights.resize(nlights);
@@ -1233,18 +1243,20 @@ int main(int argc, char **argv) {
             ps.velocity_x = ps.move_dir * ps.walk_speed;
             ps.pos.x += ps.velocity_x * dt;
         }
-        // minTargetX/maxTargetX bound what the camera *looks at*, not where the
-        // player may walk - the exit trigger often sits beyond them.
-        // minTargetX/maxTargetX bound what the camera looks at, and are often
-        // infinite; the original bounds the player with room collision, which
-        // the port approximates with the level's own geometry extent.
-        float walk_min = std::fmax(pak.follow.min_target_x - 2.0f,
-                                   pak.level_min_x + 1.0f);
-        float walk_max = std::fmin(pak.follow.max_target_x + 2.0f,
-                                   pak.level_max_x - 1.0f);
-        for (const auto &e : pak.exits) {
-            walk_min = std::fmin(walk_min, e.pos.x - 1.0f);
-            walk_max = std::fmax(walk_max, e.pos.x + 1.0f);
+        // What confines the player is collision, and it is never the camera:
+        // minTargetX/maxTargetX bound the follower's look-at and are narrower
+        // than the level exits on every level, so using them here meant the
+        // clamp had to be re-widened to reach each exit, which then let you
+        // walk to both ends of everything. The level's geometry extent is the
+        // backstop; the real bounds are the solid BoxColliders and, in
+        // practice, the exit triggers themselves - which is why level 1, the
+        // only level without an exit behind the spawn, is also the only one
+        // carrying a LeftBarrier.
+        float walk_min = pak.level_min_x + 1.0f;
+        float walk_max = pak.level_max_x - 1.0f;
+        for (const auto &b : pak.barriers) {
+            if (b.hi <= ps.pos.x) walk_min = std::fmax(walk_min, b.hi);
+            if (b.lo >= ps.pos.x) walk_max = std::fmin(walk_max, b.lo);
         }
         if (walk_max < walk_min) walk_max = walk_min;
         ps.pos.x = std::fmax(walk_min, std::fmin(walk_max, ps.pos.x));
@@ -1475,7 +1487,7 @@ int main(int argc, char **argv) {
         const Pak::LevelExit *hit = nullptr;
         if (!in_menu && !ps.dead && !in_cinematic && !walking_to_waypoint) {
             for (const auto &e : pak.exits)
-                if (std::fabs(ps.pos.x - e.pos.x) < 2.0f) { hit = &e; break; }
+                if (std::fabs(ps.pos.x - e.pos.x) < e.half_x) { hit = &e; break; }
         }
         if (hit) {
             std::string next = hit->scene;
