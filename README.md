@@ -97,17 +97,29 @@ to Steam via Add a Non-Steam Game and launched from Game Mode.
 Touch works too: the on-screen arrows, ATTACK and the title screen's PLAY are
 live, at the coordinates the original laid them out.
 
-| Action | Keyboard | Gamepad | Touch |
-|---|---|---|---|
-| Start (title) | Enter / Space | A | tap PLAY |
-| Walk | A / D or arrows | left stick / d-pad | on-screen arrows |
-| Jump | Space / W / Up | A | on-screen up arrow |
-| Attack | Ctrl or F | X | ATTACK button |
-| Cycle weapon | Tab (or 1/2/3) | Y | - |
-| Restart level | R | Back | - |
-| Toggle lighting | L | left shoulder | - |
-| Free camera | F1 (then WASD/QE, hold mouse to look) | - | - |
-| Quit | Esc | Start | - |
+| Action | Keyboard | Gamepad | Touch | TV remote |
+|---|---|---|---|---|
+| Start (title) | Enter / Space | A | tap PLAY | OK |
+| Walk | A / D or arrows | left stick / d-pad | on-screen arrows | left / right |
+| Jump | Space / W / Up | A | on-screen up arrow | up |
+| Attack | Ctrl or F | X | ATTACK button | OK or down |
+| Cycle weapon | Tab (or 1/2/3) | Y | - | - |
+| Restart level | R | Back | - | - |
+| Toggle lighting | L | left shoulder | - | - |
+| Free camera | F1 (then WASD/QE, hold mouse to look) | - | - | - |
+| Quit | Esc | Start | - | Back |
+
+A TV remote is a direction ring and a centre click, so both of the buttons it
+can spare - OK and Down - throw a punch, and OK doubles as PLAY and as the
+skip for a video. That is enough to finish the game: the only thing you give
+up is the weapon cycle, and weapons are picked up rather than chosen. On a
+device with no touchscreen the on-screen controls are hidden.
+
+The remote reaches SDL as *keyboard* input, not as a pad, despite the Shield
+also enumerating it as a game controller - OK arrives as Return from the
+hardware and as Select when injected with `adb shell input`, so both are
+mapped. `--log-input` names every key and pad button a device sends, which is
+how that was established rather than guessed.
 
 Debug flags: `--free-cam`, `--anim <clip>`, `--auto-walk <s>`, `--auto-attack`,
 `--start-x <x>`, `--no-menu`, `--screenshot out.ppm --shot-delay <s>`,
@@ -115,7 +127,7 @@ Debug flags: `--free-cam`, `--anim <clip>`, `--auto-walk <s>`, `--auto-attack`,
 
 ## Automated end-to-end test
 
-    tools/e2e_test.py [full|melee|pacifist|all]
+    tools/e2e_test.py [full|melee|pacifist|backtrack|all]
 
 Plays the game with the built-in bot and asserts what actually happened. The
 bot is a *player*, not a fast-forward: it runs at real time and taps no faster
@@ -134,6 +146,10 @@ way to speed the simulation up. About six minutes for all three scenarios.
   fist, so they must survive a hit and scream; everything else dies in one
   punch, so this is the only place that sound can be proven.
 - **pacifist** - never attacks, on level 5. Must die and restart.
+- **backtrack** - walks back out of levels 2-4, each of which has a second
+  exit trigger at the entrance that loads MainMenu. Leaving that way must
+  return to the title without counting as finishing. Level 5 is the control:
+  its only exit is that same MainMenu one, and there it really is the ending.
 
 Bot flags: `--bot`, `--pacifist`, `--log-audio`, `--max-time <s>`,
 `--shot-each <dir>`.
@@ -143,6 +159,11 @@ Bot flags: `--bot`, `--pacifist`, `--log-audio`, `--max-time <s>`,
     cd port && make                 # native Linux binary
     make windows                    # cross-compiled .exe (mingw, fully static)
     tools/build_appimage.sh         # Relapse-Resistance-x86_64.AppImage
+    cd android && ./gradlew assembleDebug    # .apk, all four ABIs
+
+`android/app/jni/src` symlinks the port's sources - it must never hold copies,
+or the APK silently ships whatever the sources looked like when they were
+copied.
 
 The Windows build is a single self-contained .exe - SDL2 and the mingw runtime
 are linked statically, so there is no DLL to ship alongside. The AppImage
@@ -150,13 +171,19 @@ bundles SDL2 but deliberately not the GL stack, which must come from the host.
 
 Every platform is gated by the same test suite:
 
-    tools/test_platforms.sh         # linux, appimage, windows
+    tools/test_platforms.sh         # linux, appimage, windows, android
 
-| target | how it runs | result |
-|---|---|---|
-| linux | the native binary | 42/42 |
-| appimage | the shipped AppImage, as a user would | 41/41 |
-| windows | the .exe on a real Windows 11 box over SSH | 41/41 |
+| target | how it runs |
+|---|---|
+| linux | the native binary |
+| appimage | the shipped AppImage, as a user would |
+| windows | the .exe on a real Windows 11 box over SSH |
+| android | the APK on a device or emulator, driven over adb |
+
+The Android runner pins `ANDROID_SERIAL`: with more than one device attached
+every `adb` call fails for a reason that has nothing to do with the build, and
+the whole suite reports red. It has been run against both an x86_64 emulator
+and an arm64 NVIDIA Shield.
 
 Windows completes the playthrough in 225.4s against Linux's 225.5s.
 
