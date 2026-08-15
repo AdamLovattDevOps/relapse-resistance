@@ -27,7 +27,7 @@ Legend: **done** faithful · **partial** works but simplified · **missing** not
 | `TargetCameraFollower` | Follows the player, per-level x bounds | `targetDamping` / `maxTargetDamping` easing curve is approximated, not the original formula |
 | `WeaponDropManager` | 9mm at 400 points, M16 at 1200, one drop at a time, pickup | The drop **timeout** (`weaponTimeOut`) that despawns an uncollected weapon; billboard rotation toward the camera |
 | `MainMenuController` | Title art, cross-fading plates, PLAY | "Buy Relapse" (opens a URL), and the extras/high-score screens in `LoadAndExtrasAtlas` (`btn_highscores`, `btn_unlockables`, `btn_credits`) |
-| `Weapon` / `WeaponFactory` | Damage and cooldown per weapon | `automatic` flag, ammunition count (`-1` = infinite in all shipped weapons), `IsAbleToAttack` timing |
+| `Weapon` / `WeaponFactory` | Range and damage per weapon, single-target raycast, `IsJumping` immunity | `automatic` flag, ammunition count (`-1` = infinite in all shipped weapons). There is no cooldown field - an earlier version of this row invented one out of the misread damage value. See FIDELITY.md D1. |
 | `EnemyAnimationController` | Frame-sequence sprite animation, death | `spriteHeight` scaling is approximated from a 133 px reference rather than measured per atlas; `ReleaseSprite` pooling |
 
 ## Done

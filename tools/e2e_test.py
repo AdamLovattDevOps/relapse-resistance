@@ -7,7 +7,8 @@ faster than a person can, so a pass means a person can do the same thing.
 Scenarios:
   full      title -> all six levels -> ending video, with audio/video/pickup
             assertions, and a screenshot per level
-  melee     level 5 with fists only, so tough enemies survive a hit and scream
+  melee     level 5 with fists only: the fist does 0.25 against 1.0-1.5 health,
+            so every enemy takes several punches and screams on the way
   pacifist  a bot that never attacks, to exercise dying and restarting
   backtrack walks back out of a level, which must return to the title without
             counting as having finished the game
@@ -319,10 +320,19 @@ def scenario_full(r):
 
 
 def scenario_melee(r):
-    """Level 5 with fists only. Doctors there have 1.5 health against a 1.25
-    fist, so they must survive a hit and scream - the only place that sound
-    can occur, since every other enemy dies in one punch."""
-    print("\n=== melee on level 5 (fists only, tough enemies must scream) ===")
+    """Level 5 with fists only.
+
+    WeaponFactory gives the Fist effectiveRange 1.25 and damage 0.25, so
+    against 1.0 / 1.2 / 1.5 health a patient takes four punches, an orderly
+    five and a doctor six. Everything screams before it dies, on every level.
+
+    This test used to justify itself with "doctors survive a 1.25 fist and
+    everything else dies in one punch" - which was reading the fist's *range*
+    as its damage, and is the bug the port shipped for months. Level 5 is kept
+    because it has the whole enemy mix, not because it is the only place a
+    scream can happen.
+    """
+    print("\n=== melee on level 5 (fists only, enemies must survive and scream) ===")
     budget = 90
     code, log = run(["--bot", "--no-menu", "--level", "level5", "--log-audio",
                      "--max-time", str(budget)], budget)
@@ -340,9 +350,16 @@ def scenario_backtrack(r):
 
     Levels 2-4 carry a second exit trigger at the entrance whose scene is
     "MainMenu", so backtracking must drop you at the title with no credit for
-    finishing. GameController.LoadScene only raises the ending flag when the
-    level being left is Level5 - and level 5 is the positive control here,
-    since its only exit is that MainMenu one and reaching it really is the end.
+    finishing.
+
+    Level 5 is the positive control, but not for the reason this used to give.
+    It does not have "only one exit": it has two, at x=-8.58 and x=176.60, and
+    *both* are MainMenu. GameController.LoadScene raises PlayEndingSequence
+    whenever the level being left is Level5, whichever trigger fired - so
+    walking six units left off the spawn ends the game with the ending video.
+    That is the 2009 game's own behaviour and the port reproduces it
+    deliberately; this asserts we have not quietly "fixed" it. If that ever
+    becomes a decision to change, change it here first.
     """
     print("\n=== backtracking out of a level must not end the game ===")
     for lvl in ("level2", "level3", "level4"):
@@ -362,7 +379,7 @@ def scenario_backtrack(r):
     budget = 60
     code, log = run(["--bot", "--backtrack", "--no-menu", "--level", "level5",
                      "--max-time", str(budget)], budget)
-    r.check("level5: leaving really does finish the game",
+    r.check("level5: leaving by either exit really does finish the game",
             "RUN COMPLETE: level5" in log)
     r.check("level5: ending video played", "VIDEO end" in log)
     return log

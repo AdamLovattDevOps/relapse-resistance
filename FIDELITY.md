@@ -10,6 +10,34 @@ Unity 2.x scene data (`assets/monobehaviours.json`, `assets/index.json`) is the
 authority for per-instance values; `src/AssemblyCSharp/` is the authority for
 everything hard-coded.
 
+## Status
+
+`git tag known-good` is the last commit before any of this was acted on.
+
+| | defect | state |
+|---|---|---|
+| D1 | weapon table transposed | **fixed** — plus `tools/check_constants.py` to stop it recurring |
+| D2 | kill award type-weighted | **fixed** |
+| D3 | guns hit every enemy in range | **fixed** — single nearest target, all weapons |
+| D4 | jumping actors are immune | **fixed** |
+| D5 | original's jump has no vertical motion | **open** — see below |
+| D6 | wrong acceleration curve | **fixed** — `smooth_damp` in `mathutil.h`, player and camera |
+| D7 | no collider data extracted | **fixed for BoxColliders** — `tools/collider_export.py`; MeshCollider baking still open |
+| D8 | level 5's second exit | **kept deliberately** — faithful; the test premise was corrected |
+| D9 | enemies stream in | **open** — the largest remaining item |
+| D10 | drop pickup and timeout | **timeout fixed**; tap-to-pick-up is a documented divergence |
+
+**D5** is left open on purpose. It is provably what the original does, but it
+deletes a visible feature — the player would play the Jump clip without leaving
+the floor — and it is entangled with D4, which is already in. Landing it turns
+jump into a pure hold-to-dodge with no traversal, which is correct and will feel
+broken to anyone who has only played the port. Decide it explicitly rather than
+drifting into it.
+
+**D10**'s pickup is a real divergence, not an oversight: the original wants a
+tap on the drop's own collider, and there is no touchscreen on most of the
+platforms this ships to. Walking over it stands in.
+
 ---
 
 ## D1. The weapon table is transposed — range read as damage

@@ -44,8 +44,9 @@ Smallest observed delta is **25**, and 50/75 appear frequently.
 
 | # | Check | Status |
 |---|---|---|
-| C1 | Award per kill is 25 (or 25 per hit), not 100 | **PASS** - now 25 per kill |
-| C2 | 9mm drop at 400 points, M16 at 1200 | **OPEN** - thresholds are right but reached too fast because of C1 |
+| C1 | Award per kill is 25 patient / 50 orderly / 50 doctor | **PASS** - was FAIL: the port paid a flat 25 for every type. `ActorController.AttackSucceeded` weights it. |
+| C2 | 9mm drop at 400 points, M16 at 1200 | **OPEN** - thresholds are right; retime now that C1 pays by type and enemies take four to six punches |
+| C3 | An uncollected drop despawns after 15s | **PASS** - `weaponTimeOut` implemented; the timer existed but was never read |
 
 ## D. Enemies
 
@@ -60,7 +61,7 @@ Smallest observed delta is **25**, and 50/75 appear frequently.
 
 | # | Check | Status |
 |---|---|---|
-| E1 | The two-by-four appears in play | **OPEN** - a plank-like weapon is visible in reference rows 3-5. `WeaponFactory` builds `TwoByFour` (0.5 damage, 0.35s cooldown) but `GameController` maps no HUD icon to it. Worth re-checking the earlier claim that it is unreachable. |
+| E1 | The two-by-four appears in play | **OPEN** - a plank-like weapon is visible in reference rows 3-5. `WeaponFactory` builds `TwoByFour` with range 0.5 and damage 0.35 (there is no cooldown field on `Weapon` at all - cadence comes from the clip lengths) but `GameController` maps no HUD icon to it. Worth re-checking the earlier claim that it is unreachable. |
 | E2 | Only picked-up weapons are selectable | **PASS** |
 | E3 | Gun fires along the facing direction at range | **OPEN** |
 

@@ -122,8 +122,8 @@ mapped. `--log-input` names every key and pad button a device sends, which is
 how that was established rather than guessed.
 
 Debug flags: `--free-cam`, `--anim <clip>`, `--auto-walk <s>`, `--auto-attack`,
-`--start-x <x>`, `--no-menu`, `--screenshot out.ppm --shot-delay <s>`,
-`--no-audio`.
+`--start-x <x>`, `--level <name>`, `--no-menu`, `--log-input`,
+`--screenshot out.ppm --shot-delay <s>`, `--no-audio`.
 
 ## Automated end-to-end test
 
@@ -133,7 +133,7 @@ Plays the game with the built-in bot and asserts what actually happened. The
 bot is a *player*, not a fast-forward: it runs at real time and taps no faster
 than a person can (attacks about three a second, direction held, a jump or two
 per level), so a pass means a person can do the same. There is deliberately no
-way to speed the simulation up. About six minutes for all three scenarios.
+way to speed the simulation up. About eight minutes for all four scenarios.
 
 - **full** - title screen through all six levels to the ending video. Asserts
   no crash, every level reached, completion, no level cleared suspiciously fast
@@ -142,17 +142,20 @@ way to speed the simulation up. About six minutes for all three scenarios.
   footsteps, jumps, punches, deaths, the 9mm dropping at 400+ will power with
   its holster sound and being fired afterwards, a screenshot per level, and
   that none of those frames is black or blown out.
-- **melee** - level 5 with fists only. Doctors have 1.5 health against a 1.25
-  fist, so they must survive a hit and scream; everything else dies in one
-  punch, so this is the only place that sound can be proven.
+- **melee** - level 5 with fists only. The fist does 0.25 against 1.0-1.5
+  health, so a patient takes four punches and a doctor six, and everything
+  screams on the way down. Level 5 is used because it has the whole enemy mix.
 - **pacifist** - never attacks, on level 5. Must die and restart.
 - **backtrack** - walks back out of levels 2-4, each of which has a second
   exit trigger at the entrance that loads MainMenu. Leaving that way must
-  return to the title without counting as finishing. Level 5 is the control:
-  its only exit is that same MainMenu one, and there it really is the ending.
+  return to the title without counting as finishing. Level 5 is the control,
+  and it goes the other way: *both* its exits are MainMenu, and LoadScene
+  raises the ending flag on any departure from Level5, so walking six units
+  left off the spawn ends the game. That is the original's behaviour, kept.
 
-Bot flags: `--bot`, `--pacifist`, `--log-audio`, `--max-time <s>`,
-`--shot-each <dir>`.
+Bot flags: `--bot`, `--pacifist`, `--backtrack`, `--log-audio`,
+`--max-time <s>`, `--shot-each <dir>`. The suite passes `--target` to
+`e2e_test.py`, not to the game.
 
 ## Builds
 
@@ -185,7 +188,10 @@ every `adb` call fails for a reason that has nothing to do with the build, and
 the whole suite reports red. It has been run against both an x86_64 emulator
 and an arm64 NVIDIA Shield.
 
-Windows completes the playthrough in 225.4s against Linux's 225.5s.
+Linux completes the playthrough in 275.8s. It was 225.5s until the fist stopped
+doing five times its real damage: enemies now take four to six punches, so the
+bot has to stand and fight instead of walking past everything. Re-time the
+other three targets against the new figure.
 
 ## Asset pipeline
 

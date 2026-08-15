@@ -1194,7 +1194,19 @@ int main(int argc, char **argv) {
             axis = 0.0f;
         }
         if (bot && !in_menu && !in_cinematic && !walking_to_waypoint && !ps.dead) {
-            axis = forward_dir;                       // always advance
+            axis = forward_dir;                       // advance by default
+            // Stand and fight while something is in reach. The player walks at
+            // 4.0 and enemies at 1.25-1.5, so a bot that only ever advances
+            // trades one or two punches with each enemy and leaves it alive.
+            // That was survivable while the fist wrongly did 1.25 and killed
+            // in one hit; against the real 0.25 it means nothing ever dies.
+            // A person stops to fight, so the bot has to as well - otherwise
+            // "a pass means a person can do the same" stops being true.
+            for (const auto &en : enemies) {
+                if (!en.alive || en.state == MS_DEAD) continue;
+                float d = (en.pos.x - ps.pos.x) * forward_dir;
+                if (d > 0.0f && d < rules.fist_range) { axis = 0.0f; break; }
+            }
             // jumping does not help you win; it is here purely so the jump
             // path and its sound get exercised a couple of times per level
             bot_jump_timer += dt;
@@ -1420,6 +1432,10 @@ int main(int argc, char **argv) {
         }
 
         // ---- weapon drop pickup (WeaponDropManager)
+        // The original wants a tap on the drop's own collider; with no
+        // touchscreen to tap, walking over it stands in. The 15 s despawn is
+        // the original's, and it was the reason `drop.timer` existed - it was
+        // being counted up and never read.
         if (drop.active) {
             drop.timer += dt;
             if (std::fabs(drop.pos.x - ps.pos.x) < 0.9f) {
@@ -1431,6 +1447,10 @@ int main(int argc, char **argv) {
                 if (have_game)
                     mixer.play(game.sound(drop.weapon == 1 ? "small-gun-holster"
                                                            : "large-gun-holster"), 0.8f);
+            } else if (drop.timer >= rules.drop_timeout) {
+                SDL_Log("DROP %s expired uncollected after %.0fs",
+                        drop.weapon == 1 ? "9mm" : "m16", rules.drop_timeout);
+                drop.active = false;
             }
         }
 
