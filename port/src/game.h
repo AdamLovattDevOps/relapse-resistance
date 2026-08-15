@@ -81,6 +81,9 @@ struct Rng {
     float range(float a, float b) { return a + (b - a) * unit(); }
 };
 
+// EminemAnimationController.walkSpeed, the playback rate of WalkLoop.
+static const float PLAYER_WALK_CLIP_SPEED = 1.5f;
+
 static const char *ENEMY_ATLAS[3] = {"MalePatientAtlas", "FemaleDoctorAtlas",
                                      "MaleOrderlyAtlas"};
 

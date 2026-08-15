@@ -30,6 +30,8 @@ everything hard-coded.
 | D13 | ElevatorDoorOpener missing | **fixed** |
 | D14 | `CameraFadeInOut` and `LoadingLevelController` "missing" | **nothing to port** — both are dead code in the shipped build |
 | D15 | Pause drawn but inert | **fixed** |
+| D16 | movement modelled as a signed axis | **fixed** — the four flags, so moonwalking works |
+| D17 | camera rotation snapped to the target | **fixed** — slerped at `targetDamping`, capped at `maxTargetDamping` |
 | D10 | drop pickup and timeout | **timeout fixed**; tap-to-pick-up is a documented divergence |
 
 **D5** landed after all, on the instruction to go faithful. Jump is now what the
@@ -67,17 +69,24 @@ Sixteen methods of apparent work that should not be done. Worth checking
 reachability before implementing anything else on the missing list: a class
 existing in the assembly says nothing about it running.
 
+**D16** is the one that looks like a refactor and is not. `ActorController`
+keeps `movingLeft`, `movingRight`, `wantsToMoveLeft` and `wantsToMoveRight`, and
+they encode behaviour a signed axis cannot: pressing right while already holding
+left parks the old input in `wantsToMoveRight` and **leaves `lookDirection`
+alone**, so you walk right while still facing left. That is `IsMoonWalking`, and
+`EminemAnimationController` responds by running `WalkLoop` at `-walkSpeed` —
+the walk cycle plays backwards. The port summed the two keys to zero and stood
+still. Reversed clips also meant teaching the sampler to wrap a negative time.
+
 ## Still open
 
 - **D7's MeshColliders.** Only BoxColliders are extracted. There is exactly one
   solid box in the game, so the room geometry still does not collide; in
   practice the exit triggers and level 1's LeftBarrier bound the player
   everywhere, but a proper solid-span bake off the room meshes is the real fix.
-- **`EminemAnimationController`** CrossFade blend times (0.3 s / 0.1 s) are
-  still instant cuts, and the muzzle-flash random roll is missing.
-- **`TargetCameraFollower`**'s rotation slerp is approximated; only the
-  position now runs the original curve.
-- **`ActorController`**'s moonwalk attack state and `attackTagFilter`.
+- **`EminemAnimationController`**'s `CrossFade` blend times (0.3 s / 0.1 s) are
+  still instant cuts, and the muzzle-flash random roll is missing. Blending
+  needs the skinning path to weight two clips, which it cannot do yet.
 - **A black region past the far end of level 1**, visible from roughly x=155
   onward with the camera pinned at its `maxPositionX` of 157. Found while
   verifying the elevator doors. It reproduces with the door code inert, so it

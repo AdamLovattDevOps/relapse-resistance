@@ -208,7 +208,14 @@ static void apply_clip(const PlayerAsset &p, const AnimClip *clip, float time,
                        std::vector<Vec3> &scale) {
     if (!clip) return;
     size_t nn = p.nodes.size();
-    float t = clip->duration > 0.0f ? std::fmod(time, clip->duration) : 0.0f;
+    // A clip can run backwards - WalkLoop does, at -walkSpeed, while
+    // moonwalking - so clip_time goes negative and fmod keeps that sign.
+    // Unity wraps a reversed clip round to the end; do the same.
+    float t = 0.0f;
+    if (clip->duration > 0.0f) {
+        t = std::fmod(time, clip->duration);
+        if (t < 0.0f) t += clip->duration;
+    }
     for (const auto &cu : clip->curves) {
         if (cu.node < 0 || (size_t)cu.node >= nn) continue;
         if (!mask.empty() && !mask[cu.node]) continue;

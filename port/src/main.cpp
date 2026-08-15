@@ -387,6 +387,13 @@ struct PlayerState {
     float walk_speed = 0.0f;   // ActorController.velocity
     float walk_accel = 0.0f;   // its SmoothDamp `ref acceleration` state
     float move_dir = 0.0f;     // ActorController.direction, as -1 / 0 / +1
+    // MoveLeft/MoveRight/StopMovingLeft/StopMovingRight keep four booleans, and
+    // they are not redundant with a signed axis. Pressing right while already
+    // holding left parks the old input in wantsToMoveRight and leaves
+    // lookDirection alone, so you walk one way while still facing the other -
+    // IsMoonWalking - and the walk clip plays in reverse.
+    bool moving_left = false, moving_right = false;
+    bool wants_left = false, wants_right = false;
     float facing = 1.0f;
     float yaw = 0.0f;
     float ground_y = 0.0f;
@@ -637,6 +644,7 @@ int main(int argc, char **argv) {
     EnemyAnimSet anim_set[3];
     Vec3 cam{};
     float cam_vel_x = 0.0f;
+    Vec3 cam_look{0, 0, 0};      // the follower's rotation, slerped toward the target
     int music_voice = -1;
     bool in_cinematic = false;
     float cine_time = 0.0f;
@@ -697,6 +705,8 @@ int main(int argc, char **argv) {
         ps.walk_speed = 0.0f;
         ps.walk_accel = 0.0f;
         ps.move_dir = 0.0f;
+        ps.moving_left = ps.moving_right = false;
+        ps.wants_left = ps.wants_right = false;
         ps.dead = false;
         ps.jumping = false;               // ResetMovementState
         ps.attacking = false;
@@ -707,6 +717,7 @@ int main(int argc, char **argv) {
         drop = WeaponDrop{};
         cam = {pak.camera_world.m[12], pak.camera_world.m[13], pak.camera_world.m[14]};
         cam_vel_x = 0.0f;
+        cam_look = {0, 0, 0};
         // levels alternate direction; face whichever exit continues the game
         {
             // Prefer an exit that continues the chain. The last level's exits
@@ -1345,9 +1356,41 @@ int main(int argc, char **argv) {
         // Mathf.SmoothDamp with maxWalkVelocityAccelerationTime and no speed
         // cap - an exponential approach, not the linear ramp this used to be.
         if (!walking_to_waypoint) {
-            ps.move_dir = axis > 0.1f ? 1.0f : (axis < -0.1f ? -1.0f : 0.0f);
+            // ActorController's four entry points, driven off held inputs.
+            bool want_left = axis < -0.1f, want_right = axis > 0.1f;
+            if (ps.dead) want_left = want_right = false;
+            if (want_left && !ps.moving_left) {              // MoveLeft
+                ps.move_dir = -1.0f;
+                ps.moving_left = true;
+                if (ps.moving_right) { ps.wants_right = true; ps.moving_right = false; }
+                else ps.facing = -1.0f;
+            }
+            if (want_right && !ps.moving_right) {            // MoveRight
+                ps.move_dir = 1.0f;
+                ps.moving_right = true;
+                if (ps.moving_left) { ps.wants_left = true; ps.moving_left = false; }
+                else ps.facing = 1.0f;
+            }
+            if (!want_left && ps.moving_left) {              // StopMovingLeft
+                if (ps.wants_right) {
+                    ps.move_dir = 1.0f; ps.facing = 1.0f;
+                    ps.wants_right = false; ps.moving_right = true;
+                } else ps.move_dir = 0.0f;
+                ps.moving_left = false;
+            }
+            if (!want_left) ps.wants_left = false;
+            if (!want_right && ps.moving_right) {            // StopMovingRight
+                if (ps.wants_left) {
+                    ps.move_dir = -1.0f; ps.facing = -1.0f;
+                    ps.wants_left = false; ps.moving_left = true;
+                } else ps.move_dir = 0.0f;
+                ps.moving_right = false;
+            }
+            if (!want_right) ps.wants_right = false;
+
+            bool is_moving = ps.moving_left || ps.moving_right;
             ps.walk_speed = smooth_damp(ps.walk_speed,
-                                        ps.move_dir != 0.0f ? ps.max_walk : 0.0f,
+                                        is_moving ? ps.max_walk : 0.0f,
                                         ps.walk_accel, ps.accel_time, 1e30f, dt);
             ps.velocity_x = ps.move_dir * ps.walk_speed;
             ps.pos.x += ps.velocity_x * dt;
@@ -1370,7 +1413,6 @@ int main(int argc, char **argv) {
         if (walk_max < walk_min) walk_max = walk_min;
         ps.pos.x = std::fmax(walk_min, std::fmin(walk_max, ps.pos.x));
 
-        if (std::fabs(axis) > 0.1f) ps.facing = axis > 0 ? 1.0f : -1.0f;
         float want_yaw = ps.facing > 0 ? 90.0f : -90.0f;
         float dyaw = want_yaw - ps.yaw;
         while (dyaw > 180.0f) dyaw -= 360.0f;
@@ -1501,7 +1543,7 @@ int main(int argc, char **argv) {
         // ---- enemies (EnemyController state machine)
         // EnemyController's Advancing check reads playerController.IsMoving,
         // which is the movingLeft/movingRight flags, not a speed threshold.
-        bool player_moving = ps.move_dir != 0.0f || walking_to_waypoint;
+        bool player_moving = ps.moving_left || ps.moving_right || walking_to_waypoint;
         if (!in_menu && !in_cinematic) {
             // ViewportToWorldPoint(0|1, 0.5, depth): the camera's half extent at
             // the enemy z-plane, which is where SpawnRandomEnemies measures the
@@ -1563,7 +1605,7 @@ int main(int argc, char **argv) {
 
         // ---- animation selection
         if (have_player) {
-            bool moving = ps.move_dir != 0.0f || walking_to_waypoint;  // IsMoving
+            bool moving = ps.moving_left || ps.moving_right || walking_to_waypoint;  // IsMoving
             if (force_anim) {
                 set_anim(player, ps, force_anim);
                 ps.upper_clip = nullptr;
@@ -1605,6 +1647,15 @@ int main(int argc, char **argv) {
                     ps.upper_clip = nullptr;
                     ps.upper_time = 0.0f;
                 }
+                // EminemAnimationController.LateUpdate:
+                //   animation["WalkLoop"].speed = IsMoonWalking ? -walkSpeed
+                //                                               : walkSpeed
+                // so walking against your facing runs the cycle backwards.
+                bool moonwalk = (ps.moving_left && ps.facing > 0.0f) ||
+                                (ps.moving_right && ps.facing < 0.0f);
+                if (moving && !ps.attacking)
+                    ps.clip_speed = moonwalk ? -PLAYER_WALK_CLIP_SPEED
+                                             : PLAYER_WALK_CLIP_SPEED;
             }
             ps.clip_time += dt * ps.clip_speed;
         }
@@ -1772,9 +1823,23 @@ int main(int argc, char **argv) {
             eye = {cam.x,
                    ps.pos.y + follow_height + pak.camera_offset.y,
                    ps.pos.z + pak.camera_offset.z};
+            // minTargetX/maxTargetX clamp what the follower looks at - this is
+            // the one thing they are for.
             float focus_x = std::fmax(pak.follow.min_target_x,
                                       std::fmin(pak.follow.max_target_x, ps.pos.x));
-            look_dir = normalize(Vec3{focus_x, ps.pos.y + 1.2f, ps.pos.z} - eye);
+            Vec3 want = normalize(Vec3{focus_x, ps.pos.y + 1.2f, ps.pos.z} - eye);
+            // Slerp(rotation, LookRotation(want), Clamp(targetDamping * dt, 0,
+            // maxTargetDamping)). With maxTargetDamping at 0.1 the camera takes
+            // about ten frames to come round, so it visibly trails the player
+            // instead of snapping. Interpolating the direction rather than the
+            // quaternion: over angles this small the two are indistinguishable,
+            // and it avoids carrying a quaternion for one call site.
+            float k = std::fmax(0.0f, std::fmin(pak.follow.max_target_damping,
+                                                pak.follow.target_damping * dt));
+            if (cam_look.x == 0.0f && cam_look.y == 0.0f && cam_look.z == 0.0f)
+                cam_look = want;                       // first frame of a level
+            cam_look = normalize(cam_look + (want - cam_look) * k);
+            look_dir = cam_look;
         }
 
         int vx = viewport[0], vy = viewport[1], vw = viewport[2], vh = viewport[3];
