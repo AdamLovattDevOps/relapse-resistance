@@ -3,10 +3,13 @@
 #pragma once
 
 #include <SDL2/SDL.h>
-// Android is the only target we ship on GLES. Do not test SDL_VIDEO_OPENGL_ES2
-// here: SDL's Windows build defines it too, for its optional ANGLE path, and
-// mingw has no GLES headers to satisfy the include.
-#if defined(__ANDROID__)
+// Android and iOS are the targets we ship on GLES; iOS is spelled with our own
+// define because Apple's TARGET_OS_IPHONE needs a header to be included first.
+// Do not test SDL_VIDEO_OPENGL_ES2 here: SDL's Windows build defines it too,
+// for its optional ANGLE path, and mingw has no GLES headers to satisfy the
+// include. On iOS, SDL_opengl.h would pull in the desktop OpenGL/gl.h, which
+// does not exist there at all.
+#if defined(__ANDROID__) || defined(RR_IOS)
 #define RR_GLES 1
 #include <SDL2/SDL_opengles2.h>
 #else

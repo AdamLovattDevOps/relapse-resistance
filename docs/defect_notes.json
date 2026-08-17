@@ -1,0 +1,70 @@
+{
+  "D1": {
+    "d": "Weapon's constructor takes (…, effectiveRange, damage, …) and the body assigns in that order, so the semantics are fixed by use. The port had the fist doing 5× its real damage, the handgun 25×, the rifle 40×. Real values: fist 0.25, two-by-four 0.35, handgun 0.4, rifle 0.5. There is no cooldown field on Weapon at all — cadence comes from the animation clip lengths.",
+    "c": "Weapon.cs:38 · WeaponFactory.cs:22-26 — fixed, plus tools/check_constants.py to stop it recurring"
+  },
+  "D2": {
+    "d": "Patient +25, Orderly +50, Doctor +50. A flat 25 also mis-times both weapon drops, which gate on cumulative points at 400 and 1200.",
+    "c": "ActorController.cs:354-377"
+  },
+  "D3": {
+    "d": "Weapon.Attack fires one Physics.Raycast and damages at most one actor — the nearest. The port looped over every enemy in range, which with the rifle's 20-unit range is a screen-clearing piercing shot the original never had.",
+    "c": "Weapon.Attack — now single nearest target, all weapons"
+  },
+  "D4": {
+    "d": "Weapon.Attack skips ApplyDamage when the target IsJumping. Combined with D5 this is a real mechanic: the jump is an invulnerability frame you can spam.",
+    "c": "Weapon.Attack"
+  },
+  "D5": {
+    "d": "ActorController.Update pins Y to 0 unconditionally, every frame. ShouldJump sets a flag and plays a clip — nothing else. The port had invented a ballistic arc (jump_speed 5.2, gravity −14.0), the single largest invention in the port. Now it is what the original has: a clip, a sound, and immunity while held.",
+    "c": "ActorController.cs:234 · Update — will feel wrong to anyone who only played the port"
+  },
+  "D6": {
+    "d": "Both use Mathf.SmoothDamp in the original — a critically-damped spring that never quite arrives. The port used a linear ramp that reaches the target exactly and stops dead: different response, stopping distance and camera lag. SmoothDamp is fully specified, so this was the cheapest large fidelity win available.",
+    "c": "ActorController.cs:473 · TargetCameraFollower.LateUpdate → smooth_damp in mathutil.h"
+  },
+  "D7": {
+    "d": "The extractor had no BoxCollider, MeshCollider or CharacterController reader, so the port substituted a scalar clamp on x derived from the camera's look-at bounds — which were never player bounds. BoxColliders are now extracted (recovering level 1's LeftBarrier); room MeshColliders still are not.",
+    "c": "tools/collider_export.py — BoxColliders fixed, MeshCollider baking still open"
+  },
+  "D8": {
+    "d": "Levels 2, 3 and 4 each carry a MainMenu trigger behind the spawn; Level 5 has two MainMenu exits, and LoadScene raises the ending flag on any departure from Level5. So walking left off the start rolls the ending. Faithful — the bug is in the 2009 game. If it were ever to be fixed, the level data already distinguishes the two: the forward exit is always the child of the elevator carrying ElevatorDoorOpener.",
+    "c": "GameController.cs:271-274 — kept deliberately; the test premise was corrected instead"
+  },
+  "D9": {
+    "d": "EnemyManager scales both spawn count and interval by progress along the level, spawns just outside the camera viewport alternating sides, honours levelProgression per level, and recycles from a pool of 6 per type. The port called spawn_enemies once at load and never again, producing pacing unrelated to the original's.",
+    "c": "EnemyManager.Update · SpawnRandomEnemies"
+  },
+  "D10": {
+    "d": "The original raycasts from the touch point onto the WeaponDrop collider. The 15-second weaponTimeOut despawn was unimplemented — drop.timer was incremented and never read, dead code that looked like the feature was there. Timeout now works; walking over the drop stands in for tapping, since most targets have no touchscreen.",
+    "c": "WeaponDropManager.Update — timeout fixed, pickup a documented divergence"
+  },
+  "D11": {
+    "d": "EnemyController.Update recycles a body 4.5 s after death once the 2 s fade is done, and recycles anything 15 units away. The test plan had recorded persistence as verified against the footage, which it cannot have been.",
+    "c": "EnemyController.Update"
+  },
+  "D12": {
+    "d": "The death screen's Try Again is not a level reload: it resets health, points and weapons and loads Level0. Relapsing costs the whole run.",
+    "c": "GameController"
+  },
+  "D13": {
+    "d": "Both panels slide 1.9 apart over 2 s on Mathf.SmoothStep once the player is within openDistance (5) of leftDoor, closing again past it. One per level, always on the elevator at that level's forward exit.",
+    "c": "ElevatorDoorOpener — fully specified, and cheap"
+  },
+  "D14": {
+    "d": "CameraFadeInOut is attached to no GameObject in any level or mainData and referenced by no script — nothing can ever call FadeIn. LoadingLevelController lives on an object that ships inactive, and both sites that would show it have empty bodies. Sixteen methods of apparent work that should not be done: the port having no transitions, and level changes snapping instantly, is correct.",
+    "c": "MainMenuController · GameController.Awake — nothing to port"
+  },
+  "D15": {
+    "d": "Time.timeScale = 0, the pause card, Resume and Main Menu. The pause button only enters the screen; you leave via a button.",
+    "c": "GameController.ShowPauseScreen"
+  },
+  "D16": {
+    "d": "ActorController keeps movingLeft, movingRight, wantsToMoveLeft and wantsToMoveRight, which encode behaviour a signed axis cannot: pressing right while holding left parks the input and leaves lookDirection alone, so you walk right while still facing left. That is IsMoonWalking, and the animation controller responds by running WalkLoop at −walkSpeed. The port summed the two keys to zero and stood still.",
+    "c": "ActorController — looks like a refactor, is not"
+  },
+  "D17": {
+    "d": "Now slerped at targetDamping and capped at maxTargetDamping, so the camera turns at its own speed rather than tracking instantly.",
+    "c": "TargetCameraFollower"
+  }
+}

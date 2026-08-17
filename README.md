@@ -166,6 +166,39 @@ Bot flags: `--bot`, `--pacifist`, `--backtrack`, `--log-audio`,
     make windows                    # cross-compiled .exe (mingw, fully static)
     tools/build_appimage.sh         # Relapse-Resistance-x86_64.AppImage
     cd android && ./gradlew assembleDebug    # .apk, all four ABIs
+    tools/build_ios.sh              # Relapse-Resistance.ipa, arm64
+
+## iOS, built on Linux
+
+There is no Mac in this project and none is needed. `tools/build_ios.sh`
+cross-compiles with the dev distrobox's stock clang and lld - lld speaks Mach-O
+- against an iPhoneOS SDK sysroot in `~/ios-toolchain`, and signs with `ldid`.
+SDL2 is built statically from the same source tree the Android port uses, by
+`~/ios-toolchain/build-sdl2-ios.sh`.
+
+The renderer is the Android GLES 3.0 path unchanged; iOS keeps OpenGL ES
+working, deprecated, through iPadOS 18, and the build is loud about it - 53
+deprecation warnings and no errors. Assets need no path handling either:
+SDL_RWFromFile resolves a relative read-only path against the app bundle on
+Apple platforms just as it resolves one against the APK on Android, so the
+shipped default of `data` finds `Relapse.app/data`.
+
+Three things had to be dealt with that a Mac would have hidden:
+
+- **Per-file ARC.** SDL2's `.m` files are ARC and its `.c` files are manual
+  retain/release; upstream's CMake sets `-fobjc-arc` per extension and so does
+  the build script. One global setting fails whichever way it is set.
+- **The `@available` builtins.** `__isPlatformVersionAtLeast` lives in Apple's
+  compiler-rt, which Ubuntu's clang does not ship, and SDL's MFi joystick code
+  calls it. `~/ios-toolchain/compat/availability.c` supplies it, reading
+  `kern.osproductversion` exactly as the real one does.
+- **The launch screen.** An empty `UILaunchScreen` dict in Info.plist is what
+  stops iOS running the app letterboxed in compatibility mode. The alternative
+  is a compiled storyboard, which needs `actool`, which needs a Mac.
+
+The `.ipa` is ad-hoc signed, which is only enough to be well-formed: it is
+re-signed on the device by SideStore with a free Apple developer certificate,
+and that certificate expires every 7 days.
 
 `android/app/jni/src` symlinks the port's sources - it must never hold copies,
 or the APK silently ships whatever the sources looked like when they were

@@ -29,8 +29,8 @@ import time
 PORT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "port")
 SHOTS = "/tmp/relapse-e2e"
 
-WIN_HOST = "lovat@192.168.0.243"
-WIN_DIR = "C:/srv/relapse"      # forward slashes suit scp and fopen alike
+WIN_HOST = os.environ.get("RELAPSE_WIN_HOST", "")   # user@host of a Windows box reachable over ssh
+WIN_DIR = os.environ.get("RELAPSE_WIN_DIR", "C:/srv/relapse")  # forward slashes suit scp and fopen alike
 
 
 class LocalRunner:

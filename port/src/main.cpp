@@ -476,6 +476,17 @@ int main(int argc, char **argv) {
     bool fullbright = false;  // L toggles the shipped lighting on/off
     bool widescreen = false;  // the original renders 480x320, i.e. 3:2
 
+    // --exit-guard: what the "MainMenu" exit triggers do. Levels 2-4 carry one
+    // at the entrance, so on the original, stepping back into the arrival lift
+    // ends the run instantly - and since nothing stores your progress, Play
+    // restarts at Level0. This is faithful but easy to do by accident.
+    //   off    - original behaviour, leave immediately
+    //   prompt - pause and ask first, reusing ShowPauseScreen's own buttons
+    //   block  - the trigger becomes a wall; only forward exits work
+    enum ExitGuard { EG_OFF, EG_PROMPT, EG_BLOCK };
+    ExitGuard exit_guard = EG_PROMPT;
+    bool exit_armed = true;   // re-arms once the player steps off the trigger
+
     for (int i = 1; i < argc; i++) {
         if (!std::strcmp(argv[i], "--screenshot") && i + 1 < argc) shot_path = argv[++i];
         else if (!std::strcmp(argv[i], "--shot-delay") && i + 1 < argc) shot_delay = (float)atof(argv[++i]);
@@ -489,6 +500,12 @@ int main(int argc, char **argv) {
         else if (!std::strcmp(argv[i], "--lighting")) fullbright = false;
         else if (!std::strcmp(argv[i], "--fullbright")) fullbright = true;
         else if (!std::strcmp(argv[i], "--widescreen")) widescreen = true;
+        else if (!std::strcmp(argv[i], "--exit-guard") && i + 1 < argc) {
+            const char *m = argv[++i];
+            exit_guard = !std::strcmp(m, "off")   ? EG_OFF
+                       : !std::strcmp(m, "block") ? EG_BLOCK
+                                                  : EG_PROMPT;
+        }
         else if (!std::strcmp(argv[i], "--anim") && i + 1 < argc) force_anim = argv[++i];
         else if (!std::strcmp(argv[i], "--auto-walk") && i + 1 < argc) auto_walk = (float)atof(argv[++i]);
         else if (!std::strcmp(argv[i], "--auto-attack")) auto_attack = true;
@@ -526,7 +543,17 @@ int main(int argc, char **argv) {
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
 
-    Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE |
+#ifdef RR_IOS
+    // The panel is the window on a tablet. HIGHDPI asks for the real pixel
+    // count rather than 2x-scaled points; SDL_GL_GetDrawableSize reports it
+    // either way, and the 3:2 letterbox is computed from that, so this only
+    // decides whether the game renders at the panel's resolution or half it.
+    fullscreen = true;
+    const Uint32 platform_flags = SDL_WINDOW_ALLOW_HIGHDPI;
+#else
+    const Uint32 platform_flags = 0;
+#endif
+    Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | platform_flags |
                    (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
     SDL_Window *win = SDL_CreateWindow("Relapse: Resistance", SDL_WINDOWPOS_CENTERED,
                                        SDL_WINDOWPOS_CENTERED, width, height, flags);
@@ -1667,6 +1694,7 @@ int main(int argc, char **argv) {
             for (const auto &e : pak.exits)
                 if (std::fabs(ps.pos.x - e.pos.x) < e.half_x) { hit = &e; break; }
         }
+        if (!hit) exit_armed = true;   // stepped off: the prompt may ask again
         if (hit) {
             std::string next = hit->scene;
             for (auto &ch : next) ch = (char)tolower(ch);
@@ -1681,7 +1709,22 @@ int main(int argc, char **argv) {
             if (next.rfind("level", 0) == 0) {
                 start_x = 1e30f;          // spawn where the next level says
                 load_level(next);
-            } else {
+            } else if (exit_guard == EG_BLOCK) {
+                // Treat the menu trigger as solid: push back to the edge the
+                // player came in from, so the lift simply refuses to take them.
+                float dx = ps.pos.x - hit->pos.x;
+                ps.pos.x = hit->pos.x + (dx >= 0.0f ? hit->half_x + 0.05f
+                                                    : -(hit->half_x + 0.05f));
+            } else if (exit_guard == EG_PROMPT && exit_armed) {
+                // Ask instead of quitting. ShowPauseScreen already offers
+                // exactly the two answers, so no new UI is needed: MAIN MENU
+                // leaves (the original behaviour), RESUME stays. Disarm so the
+                // prompt does not reopen while still standing in the trigger.
+                paused = true;
+                exit_armed = false;
+                SDL_Log("exit prompt: %s -> %s (asking first)",
+                        level_name.c_str(), next.c_str());
+            } else if (exit_guard == EG_OFF) {
                 // Every level from 2 on also has a "MainMenu" trigger back at
                 // the entrance, so leaving for the menu is not the same thing
                 // as finishing. GameController.LoadScene only ever raises the

@@ -1,0 +1,650 @@
+<title>Relapse Teardown</title>
+
+<style>
+:root{
+  --paper:#F3F5F4; --paper-2:#EAEEED; --card:#FFFFFF; --ink:#12181B; --ink-2:#3D4B50;
+  --ink-3:#6B7A80; --rule:#D3DBD9; --rule-2:#C0CBC8;
+  --accent:#0B6E75; --accent-soft:#DCEBEC;
+  --fixed:#2F7D5D; --fixed-soft:#DFEDE6;
+  --kept:#8A6D1F; --kept-soft:#F2EAD3;
+  --open:#B3392C; --open-soft:#F6E1DE;
+  --mono:ui-monospace,"SFMono-Regular","JetBrains Mono",Menlo,Consolas,"Liberation Mono",monospace;
+  --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,"Times New Roman",serif;
+  --shadow:0 1px 2px rgba(18,24,27,.05),0 8px 24px -12px rgba(18,24,27,.18);
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --paper:#0F1417; --paper-2:#141B1F; --card:#171F23; --ink:#E6ECEA; --ink-2:#AFBDBB;
+    --ink-3:#7C8C8B; --rule:#263238; --rule-2:#334148;
+    --accent:#4FBFC6; --accent-soft:#123034;
+    --fixed:#6BC79A; --fixed-soft:#122A22;
+    --kept:#D6B45C; --kept-soft:#2A2415;
+    --open:#E88476; --open-soft:#2E1A18;
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 10px 30px -14px rgba(0,0,0,.7);
+  }
+}
+:root[data-theme="dark"]{
+  --paper:#0F1417; --paper-2:#141B1F; --card:#171F23; --ink:#E6ECEA; --ink-2:#AFBDBB;
+  --ink-3:#7C8C8B; --rule:#263238; --rule-2:#334148;
+  --accent:#4FBFC6; --accent-soft:#123034;
+  --fixed:#6BC79A; --fixed-soft:#122A22;
+  --kept:#D6B45C; --kept-soft:#2A2415;
+  --open:#E88476; --open-soft:#2E1A18;
+  --shadow:0 1px 2px rgba(0,0,0,.4),0 10px 30px -14px rgba(0,0,0,.7);
+}
+
+*{box-sizing:border-box}
+body{
+  margin:0; background:var(--paper); color:var(--ink);
+  font-family:var(--serif); font-size:17px; line-height:1.65;
+  -webkit-font-smoothing:antialiased;
+}
+h1,h2,h3,h4,.mono,code,kbd,th,.label,.pill,nav a{font-family:var(--mono)}
+h1,h2,h3{text-wrap:balance; line-height:1.15; margin:0}
+a{color:var(--accent)}
+a:focus-visible,button:focus-visible,input:focus-visible{
+  outline:2px solid var(--accent); outline-offset:2px; border-radius:2px;
+}
+code{
+  font-size:.86em; background:var(--paper-2); border:1px solid var(--rule);
+  padding:.08em .35em; border-radius:3px; word-break:break-word;
+}
+.label{
+  font-size:11px; letter-spacing:.14em; text-transform:uppercase;
+  color:var(--ink-3); font-weight:600;
+}
+
+/* ---------- shell ---------- */
+.shell{display:grid; grid-template-columns:220px minmax(0,1fr); gap:48px;
+  max-width:1180px; margin:0 auto; padding:0 28px}
+nav{
+  position:sticky; top:0; align-self:start; height:100vh; overflow-y:auto;
+  padding:38px 0 40px; display:flex; flex-direction:column; gap:2px;
+  border-right:1px solid var(--rule); margin-right:-24px; padding-right:20px;
+}
+nav .navhead{margin-bottom:12px}
+nav a{
+  font-size:12.5px; color:var(--ink-2); text-decoration:none; padding:5px 8px;
+  border-radius:4px; border-left:2px solid transparent; display:block;
+}
+nav a:hover{background:var(--paper-2); color:var(--ink)}
+nav a[aria-current="true"]{color:var(--accent); border-left-color:var(--accent); background:var(--accent-soft)}
+main{padding:38px 0 120px; min-width:0}
+section{scroll-margin-top:24px; padding:44px 0; border-top:1px solid var(--rule)}
+section:first-of-type{border-top:0; padding-top:0}
+.prose{max-width:68ch}
+.prose p{margin:0 0 1em}
+h2{font-size:22px; letter-spacing:-.01em; margin-bottom:6px}
+h3{font-size:15px; margin:28px 0 8px}
+.sub{color:var(--ink-3); font-size:14px; font-family:var(--mono); margin-bottom:22px}
+
+/* ---------- masthead ---------- */
+.mast{padding:56px 0 40px}
+.mast h1{font-size:clamp(30px,5vw,46px); letter-spacing:-.02em}
+.mast .kicker{color:var(--accent); margin-bottom:14px}
+.mast .standfirst{font-size:20px; color:var(--ink-2); max-width:62ch; margin:16px 0 0}
+.facts{display:flex; flex-wrap:wrap; gap:10px; margin-top:26px}
+.fact{
+  background:var(--card); border:1px solid var(--rule); border-radius:6px;
+  padding:9px 13px; box-shadow:var(--shadow); min-width:96px;
+}
+.fact b{font-family:var(--mono); font-size:18px; display:block; font-variant-numeric:tabular-nums}
+.fact span{font-size:11px; letter-spacing:.1em; text-transform:uppercase; color:var(--ink-3)}
+
+/* ---------- pieces ---------- */
+.pill{
+  display:inline-flex; align-items:center; gap:6px; font-size:11px; font-weight:600;
+  letter-spacing:.06em; text-transform:uppercase; padding:3px 8px; border-radius:999px;
+  border:1px solid currentColor; white-space:nowrap;
+}
+.p-fixed{color:var(--fixed); background:var(--fixed-soft)}
+.p-kept{color:var(--kept); background:var(--kept-soft)}
+.p-open{color:var(--open); background:var(--open-soft)}
+.p-na{color:var(--ink-3); background:var(--paper-2)}
+
+.cite{font-family:var(--mono); font-size:12px; color:var(--ink-3)}
+.scroller{overflow-x:auto; border:1px solid var(--rule); border-radius:8px; background:var(--card)}
+table{border-collapse:collapse; width:100%; font-size:14px; font-family:var(--mono)}
+th,td{text-align:left; padding:9px 13px; border-bottom:1px solid var(--rule); vertical-align:top}
+th{font-size:11px; letter-spacing:.1em; text-transform:uppercase; color:var(--ink-3); font-weight:600;
+   position:sticky; top:0; background:var(--card)}
+tbody tr:last-child td{border-bottom:0}
+tbody tr:hover{background:var(--paper-2)}
+td.num{font-variant-numeric:tabular-nums; text-align:right}
+
+.callout{
+  border-left:3px solid var(--accent); background:var(--accent-soft);
+  padding:14px 18px; border-radius:0 6px 6px 0; margin:22px 0; max-width:68ch;
+}
+.callout p{margin:0}
+.callout .label{color:var(--accent); display:block; margin-bottom:4px}
+
+/* ---------- pipeline ---------- */
+.flow{display:grid; gap:10px; margin:22px 0}
+.step{
+  display:grid; grid-template-columns:34px 1fr; gap:14px; align-items:start;
+  background:var(--card); border:1px solid var(--rule); border-radius:8px;
+  padding:14px 16px; box-shadow:var(--shadow);
+}
+.step .n{
+  font-family:var(--mono); font-size:12px; font-weight:700; color:var(--accent);
+  background:var(--accent-soft); border:1px solid var(--accent); border-radius:5px;
+  width:34px; height:26px; display:grid; place-items:center;
+}
+.step h4{margin:0 0 3px; font-size:14px}
+.step p{margin:0; font-size:14.5px; color:var(--ink-2)}
+.step code{font-size:12px}
+
+/* ---------- defect ledger ---------- */
+.controls{display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:0 0 18px}
+.controls input{
+  font-family:var(--mono); font-size:13px; padding:7px 11px; border-radius:6px;
+  border:1px solid var(--rule-2); background:var(--card); color:var(--ink); min-width:210px;
+}
+.chip{
+  font-family:var(--mono); font-size:11.5px; letter-spacing:.06em; text-transform:uppercase;
+  padding:6px 11px; border-radius:999px; border:1px solid var(--rule-2);
+  background:var(--card); color:var(--ink-2); cursor:pointer;
+}
+.chip[aria-pressed="true"]{background:var(--accent); border-color:var(--accent); color:#fff}
+:root[data-theme="dark"] .chip[aria-pressed="true"],
+:root:not([data-theme="light"]) .chip[aria-pressed="true"]{color:#08191B}
+
+.ledger{display:grid; gap:10px}
+.defect{
+  background:var(--card); border:1px solid var(--rule); border-radius:8px;
+  box-shadow:var(--shadow); overflow:hidden;
+}
+.defect > summary{
+  cursor:pointer; list-style:none; padding:13px 16px; display:grid;
+  grid-template-columns:44px 1fr auto; gap:14px; align-items:center;
+}
+.defect > summary::-webkit-details-marker{display:none}
+.defect summary:hover{background:var(--paper-2)}
+.defect .id{font-family:var(--mono); font-weight:700; color:var(--accent); font-size:14px}
+.defect .t{font-family:var(--mono); font-size:14px}
+.defect .body{padding:2px 16px 18px 74px; border-top:1px solid var(--rule)}
+.defect .body p{margin:12px 0 0; font-size:15.5px; color:var(--ink-2); max-width:64ch}
+.defect .body .cite{display:block; margin-top:10px}
+@media (max-width:720px){ .defect .body{padding-left:16px} }
+
+.count{font-family:var(--mono); font-size:12px; color:var(--ink-3); margin-left:auto}
+
+/* ---------- evidence tiers ---------- */
+.tiers{display:grid; gap:10px; margin:20px 0; counter-reset:tier}
+.tier{
+  display:grid; grid-template-columns:26px 1fr; gap:14px; padding:13px 16px;
+  border:1px solid var(--rule); border-radius:8px; background:var(--card);
+}
+.tier .n{font-family:var(--mono); font-size:12px; color:var(--ink-3); font-weight:700}
+.tier b{font-family:var(--mono); font-size:14px}
+.tier p{margin:2px 0 0; font-size:14.5px; color:var(--ink-2)}
+
+footer{
+  border-top:1px solid var(--rule); margin-top:40px; padding:26px 0 60px;
+  font-family:var(--mono); font-size:12px; color:var(--ink-3); max-width:68ch;
+}
+
+@media (max-width:900px){
+  .shell{grid-template-columns:1fr; gap:0}
+  nav{position:static; height:auto; border-right:0; border-bottom:1px solid var(--rule);
+      flex-direction:row; flex-wrap:wrap; margin:0; padding:14px 0}
+  nav .navhead{display:none}
+  main{padding-top:26px}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important; transition:none!important}}
+
+/* ---------- print / PDF ---------- */
+@media print{
+  :root{
+    --paper:#fff; --paper-2:#F4F6F5; --card:#fff; --ink:#111; --ink-2:#333; --ink-3:#666;
+    --rule:#CBD3D1; --rule-2:#B6C0BD; --shadow:none;
+  }
+  *{-webkit-print-color-adjust:exact; print-color-adjust:exact}
+  @page{margin:16mm 14mm}
+  body{font-size:10.5pt; line-height:1.5}
+  .shell{display:block; max-width:none; padding:0}
+  nav,.controls{display:none}
+  main{padding:0}
+  section{padding:16pt 0; break-inside:auto}
+  h2{font-size:14pt} h1{font-size:24pt}
+  .mast{padding:0 0 14pt}
+  .prose,.callout,.defect .body p{max-width:none}
+  .scroller{overflow:visible; break-inside:avoid}
+  th{position:static}
+  .step,.tier,.fact,.callout{break-inside:avoid}
+  .defect{break-inside:avoid; box-shadow:none}
+  .defect > summary{grid-template-columns:44px 1fr auto}
+  a{color:inherit; text-decoration:none}
+  footer{margin-top:18pt}
+}
+</style>
+
+<div class="shell">
+<nav aria-label="Sections">
+  <div class="navhead label">Relapse Teardown</div>
+  <a href="#origin">Origin</a>
+  <a href="#format">The format problem</a>
+  <a href="#pipeline">Pipeline</a>
+  <a href="#coverage">Class coverage</a>
+  <a href="#ledger">Defect ledger</a>
+  <a href="#methods">Method tracker</a>
+  <a href="#evidence">Evidence tiers</a>
+  <a href="#decisions">Decisions</a>
+  <a href="#open">Still open</a>
+  <a href="#discipline">Discipline</a>
+</nav>
+
+<main>
+  <header class="mast">
+    <div class="kicker label">Teardown &amp; native port · 2009 → now</div>
+    <h1>Relapse: Resistance</h1>
+    <p class="standfirst">A delisted 2009 Eminem iPhone game, pulled apart down to its
+    serialized bytes and rebuilt as a native C++ port — with every ported rule required
+    to cite the line of decompiled source it came from.</p>
+    <div class="facts">
+      <div class="fact"><b>33</b><span>classes</span></div>
+      <div class="fact"><b>5,232</b><span>lines C#</span></div>
+      <div class="fact"><b>195</b><span>methods audited</span></div>
+      <div class="fact"><b>1,354</b><span>objects parsed</span></div>
+      <div class="fact"><b>0</b><span>parse failures</span></div>
+      <div class="fact"><b>17</b><span>defects logged</span></div>
+    </div>
+  </header>
+
+  <section id="origin">
+    <h2>Origin</h2>
+    <p class="sub">com.shadygames.Relapse · DS Media Labs · Unity iPhone 1.0.2f4</p>
+    <div class="prose">
+      <p>The source is a 41.7 MB <code>.ipa</code> from the archive.org upload
+      <code>relapse-1.0.0</code>, pinned by hash so a third party can confirm they
+      started from the same bytes:</p>
+    </div>
+    <div class="scroller" style="margin:18px 0">
+      <table>
+        <tr><th>md5</th><td>d3ef1baa8a2e15264b3ca62f725adcab</td></tr>
+        <tr><th>sha256</th><td>03bcb663ce96bae4ac7bff9d3f532743f8a12438753c5c6951a193e8524389fb</td></tr>
+      </table>
+    </div>
+    <div class="prose">
+      <p>The Mach-O has <code>cryptid = 0</code> — never FairPlay-encrypted, so it
+      disassembles directly. It contains no game-specific native code: stock Unity
+      trampoline, no analytics, no ad SDKs. All of the game is in
+      <code>Assembly&nbsp;-&nbsp;CSharp.dll</code>, which decompiles to C# that is
+      substantially the original source.</p>
+    </div>
+    <div class="callout">
+      <span class="label">Posture</span>
+      <p>Nothing derived is committed. The IPA, <code>extracted/</code>,
+      <code>assets/</code>, <code>meshes/</code>, <code>scenes/</code>, <code>media/</code>
+      and <code>src/</code> are all gitignored — the tree is tools and documentation only.
+      This is a preservation teardown, not a redistribution.</p>
+    </div>
+  </section>
+
+  <section id="format">
+    <h2>The format problem</h2>
+    <p class="sub">Why nothing off the shelf could read it</p>
+    <div class="prose">
+      <p>The <code>Data</code> files are Unity serialized-file <strong>format version 6</strong>:
+      no embedded type trees, no version string. UnityPy and AssetRipper can read the object
+      table — offsets, sizes, class IDs — but not the object <em>bodies</em>, because their
+      type databases don't reach back to 2009.</p>
+      <p>So the layout had to be recovered from the shipped armv6 binary, which still
+      contains the serialization field-name strings <em>in registration order</em>:</p>
+    </div>
+    <div class="scroller" style="margin:16px 0"><table><tr><td>
+      <code>strings -a -t d Relapse | grep m_IndexBuffer</code> &nbsp;→&nbsp;
+      <code>m_SubMeshes, m_Vertices, …</code>
+    </td></tr></table></div>
+    <div class="prose">
+      <p>That gives field <em>order</em>. Field <em>widths</em> came from the data itself,
+      constrained by invariants that cannot hold by accident:</p>
+      <ul>
+        <li>a parse must consume the object <em>exactly</em>;</li>
+        <li>texture dimensions must be powers of two;</li>
+        <li>mesh indices must be &lt; vertex count;</li>
+        <li>normals must be unit length.</li>
+      </ul>
+      <p>Those four constraints are what turn guesswork into a decision procedure — and
+      they are why the extractor now parses 1,354 objects with zero failures.</p>
+    </div>
+  </section>
+
+  <section id="pipeline">
+    <h2>Pipeline</h2>
+    <p class="sub">IPA → typed assets → packs the runtime can mmap</p>
+    <div class="flow">
+      <div class="step"><div class="n">01</div><div>
+        <h4>Extract</h4>
+        <p>Texture2D, AudioClip, TextAsset, Shader, Material, AnimationClip, MonoScript,
+        MonoBehaviour, GameObject, Transform → <code>assets/</code> + a typed
+        <code>index.json</code>. <span class="cite">tools/unity2_extract.py</span></p>
+      </div></div>
+      <div class="step"><div class="n">02</div><div>
+        <h4>Rebuild the hierarchy</h4>
+        <p>Each level's GameObject/Transform graph is reassembled into a readable tree, which
+        is what makes per-instance values (enemy tuning, camera bounds, spawn ranges) findable
+        at all. <span class="cite">tools/scene_tree.py → scenes/</span></p>
+      </div></div>
+      <div class="step"><div class="n">03</div><div>
+        <h4>Geometry &amp; animation</h4>
+        <p>Meshes are 16-bit triangle <em>strips</em>; <code>TangentSpace</code> is 7 floats.
+        47 OBJs exported, plus a 34-node skeleton and 37 clips.
+        <span class="cite">mesh_export.py · anim_export.py · collider_export.py</span></p>
+      </div></div>
+      <div class="step"><div class="n">04</div><div>
+        <h4>Pack</h4>
+        <p><code>&lt;level&gt;.pak</code> — textures as raw RGBA, de-stripped triangle lists,
+        baked world matrices, camera bounds, spawn parameters, exits.
+        <code>player.ppak</code> — skeleton, skinning, weapon attachments, clips.
+        <code>game.gpak</code> — atlases with precomputed UVs and all audio decoded to
+        22.05 kHz PCM16, so the runtime needs no codec.</p>
+      </div></div>
+      <div class="step"><div class="n">05</div><div>
+        <h4>Run</h4>
+        <p>C++17 + SDL2 + OpenGL 3.3, one binary, no third-party asset libraries. Ships as
+        native Linux, a static Windows <code>.exe</code>, an AppImage and an Android APK —
+        all gated by the same suite.</p>
+      </div></div>
+    </div>
+    <div class="callout">
+      <span class="label">The rule that matters</span>
+      <p>Per-instance values are <em>read from the shipped scene data at pack time</em> and
+      cannot drift. Every defect below without exception came from a constant that lived in
+      <em>code</em> and was retyped by hand. A constant nobody typed cannot be transposed.</p>
+    </div>
+  </section>
+
+  <section id="coverage">
+    <h2>Class coverage</h2>
+    <p class="sub">33 decompiled types, against what the port implements</p>
+    <div class="prose"><p>Two of the three classes originally filed as “missing outright”
+    turned out to be unreachable in the shipped build — implementing them would have made the
+    port <em>less</em> faithful. Reachability is worth checking before writing anything.</p></div>
+    <div class="scroller">
+      <table>
+        <thead><tr><th>Class</th><th>State</th><th>Note</th></tr></thead>
+        <tbody id="classRows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="ledger">
+    <h2>Defect ledger</h2>
+    <p class="sub">Every entry proven statically against the decompiled source</p>
+    <div class="controls">
+      <input id="q" type="search" placeholder="filter defects…" aria-label="Filter defects">
+      <button class="chip" data-f="all" aria-pressed="true">all</button>
+      <button class="chip" data-f="fixed" aria-pressed="false">fixed</button>
+      <button class="chip" data-f="kept" aria-pressed="false">decided</button>
+      <button class="chip" data-f="open" aria-pressed="false">open</button>
+      <span class="count" id="count"></span>
+    </div>
+    <div class="ledger" id="ledger"></div>
+  </section>
+
+  <section id="methods">
+    <h2>Method tracker</h2>
+    <p class="sub">195 methods across 33 types · 122 gameplay, 73 replaced by the port's own stack</p>
+    <div class="prose"><p>Class granularity is what hid D1–D10. The unit has to be the
+    method, and every ported constant has to cite the line it came from.</p></div>
+    <div class="scroller">
+      <table>
+        <thead><tr><th>Class</th><th class="num">Methods</th><th>Status</th><th>Defects</th></tr></thead>
+        <tbody id="methodRows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="evidence">
+    <h2>Evidence tiers</h2>
+    <p class="sub">Which claims rest on what — in descending strength</p>
+    <div class="tiers">
+      <div class="tier"><div class="n">1</div><div><b>Static citation</b>
+        <p>The decompiled C# is ground truth. It settled all seventeen defects here, none of
+        which needed the video. A ported rule with a <code>file:line</code> citation is proven;
+        an uncited constant is suspect — four uncited floats in <code>game.h</code> are the
+        demonstration.</p></div></div>
+      <div class="tier"><div class="n">2</div><div><b>Data-derived values</b>
+        <p>Anything read out of the shipped assets at pack time cannot drift: enemy tuning,
+        camera follow, lights, spawn frequencies.</p></div></div>
+      <div class="tier"><div class="n">3</div><div><b>Differential test</b>
+        <p>The weak link, and the only place the reference capture matters. Use the video for
+        appearance and pacing, the assembly for rules — and say which one each claim rests on.</p></div></div>
+    </div>
+    <h3>Automated end-to-end</h3>
+    <div class="prose"><p>A built-in bot plays the game at real time and taps no faster than a
+    person can, so a pass means a person can do the same. There is deliberately no way to speed
+    it up.</p></div>
+    <div class="scroller">
+      <table>
+        <thead><tr><th>Scenario</th><th>What it proves</th></tr></thead>
+        <tbody>
+          <tr><td>full</td><td>Title through all six levels to the ending: every level reached, no level cleared suspiciously fast, correct music per level, the 9mm dropping at 400+ will power and being fired, a non-black screenshot per level.</td></tr>
+          <tr><td>melee</td><td>Level 5, fists only. The fist does 0.25 against 1.0–1.5 health, so a patient takes four punches and a doctor six — and everything screams on the way down.</td></tr>
+          <tr><td>pacifist</td><td>Never attacks. Must die and restart.</td></tr>
+          <tr><td>backtrack</td><td>Walks back out of levels 2–4 through the entrance trigger. Must return to the title <em>without</em> counting as finishing.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="prose"><p>The same suite gates every target: the native binary, the AppImage as
+    a user would run it, the <code>.exe</code> on a real Windows box over SSH, and the APK on a
+    device over adb. A full Linux playthrough takes 275.8 s — it was 225.5 s until the fist
+    stopped doing five times its real damage, and the bot had to start standing and fighting.</p></div>
+  </section>
+
+  <section id="decisions">
+    <h2>Decisions</h2>
+    <p class="sub">Where “faithful” and “correct” disagree, and which one won</p>
+    <div class="prose">
+      <h3>Level 5 ends wherever you leave it <span class="pill p-kept">kept</span></h3>
+      <p><code>GameController.LoadScene</code> raises the ending flag on <em>any</em> departure
+      from Level5, and Level5 has two <code>MainMenu</code> exits — one 6.58 units behind the
+      spawn. So walking left off the start rolls the ending. That is the 2009 game's bug, kept
+      on purpose; the test premise that assumed otherwise is what got corrected.</p>
+
+      <h3>Pick-ups are walked over, not tapped <span class="pill p-kept">kept</span></h3>
+      <p>The original raycasts from the touch point onto the drop's own collider. Most targets
+      here have no touchscreen, so proximity stands in. A real divergence, recorded as one.</p>
+
+      <h3>The entrance lift now asks first <span class="pill p-kept">kept</span></h3>
+      <p>Levels 2–4 carry a <code>MainMenu</code> trigger at the arrival lift, and nothing
+      persists progress — so one careless step backwards ended the run and sent you to Level0.
+      Faithful, and easy to do by accident. <code>--exit-guard</code> selects the behaviour:
+      <code>prompt</code> (default) reuses the shipped pause card's own MAIN MENU / RESUME
+      buttons, <code>block</code> makes the trigger solid, <code>off</code> is the original.</p>
+    </div>
+    <div class="callout">
+      <span class="label">Status vocabulary</span>
+      <p>A tracker needs a state that is neither done nor missing:
+      <em>known divergence, decided</em>. Without it, someone will “fix” these back and forth
+      forever.</p>
+    </div>
+  </section>
+
+  <section id="open">
+    <h2>Still open</h2>
+    <p class="sub">Known gaps, ranked by how visible they are in play</p>
+    <div class="scroller">
+      <table>
+        <thead><tr><th>Item</th><th>Detail</th></tr></thead>
+        <tbody>
+          <tr><td>PlayerPrefs persistence</td><td>The original carries <code>PlayerHealth</code>, <code>PlayerWillPowerPoints</code> and <code>PlayerWeapons</code> across levels; the port resets on transition.</td></tr>
+          <tr><td>CrossFade blending</td><td>0.3 s / 0.1 s blends are still instant cuts — needs the skinning path to weight two clips. Muzzle-flash random roll also missing.</td></tr>
+          <tr><td>MeshColliders</td><td>Only BoxColliders are extracted, so room geometry doesn't collide; exits and level 1's LeftBarrier bound the player instead.</td></tr>
+          <tr><td>Level 1 black region</td><td>From roughly x=155 with the camera pinned at its <code>maxPositionX</code> of 157. Reproduces with the door code inert, and <code>--fullbright</code> doesn't change it — so it is missing <em>geometry</em>, not lighting. Unexplained.</td></tr>
+          <tr><td>Cinematic hosting</td><td><code>PlayCinematic</code> and player-renderer hiding as a general mechanism; the Level0 intro itself is done.</td></tr>
+          <tr><td>ActorController leftovers</td><td><code>MoveToWaypoint</code>, <code>attackTagFilter</code> targeting, per-weapon <code>IsAbleToAttack</code> gating.</td></tr>
+          <tr><td>Menu extras</td><td>The “Buy Relapse” URL and the high-scores / unlockables / credits screens.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="discipline">
+    <h2>Discipline</h2>
+    <p class="sub">Which kind of project this is, and what that implies</p>
+    <div class="prose">
+      <p><strong>Matching decompilations</strong> — SM64, Ocarina of Time, Twilight Princess —
+      work from native machine code, so the unit is the function and the acceptance test is byte
+      equality: done means the period-correct compiler emits the identical instruction stream.
+      “It works” is explicitly not the bar.</p>
+      <p><strong>Reimplementations</strong> — OpenRCT2, devilutionX, OpenTTD — can't have byte
+      equality, so the bar becomes observable-behaviour parity, tracked as a feature checklist
+      plus a differential test that fails loudly.</p>
+      <p>This port is the second kind with one large advantage: the original is <em>IL, not
+      machine code</em>. Byte matching is meaningless here — but so is guesswork, because every
+      behavioural question already has an exact answer sitting in the repo.</p>
+      <p>That argues for a specific shape: a method-granular tracker citing
+      <code>file:line</code>; constants derived by the packer rather than retyped; a drift check
+      that re-runs the extractors and asserts the tables are unchanged; and a status vocabulary
+      that admits deliberate divergence.</p>
+    </div>
+    <div class="callout">
+      <span class="label">The negative result</span>
+      <p>Sixteen methods of apparent work that should <em>not</em> be done —
+      <code>CameraFadeInOut</code> is attached to nothing, and
+      <code>LoadingLevelController</code>'s two call sites are empty bodies. A class existing in
+      the assembly says nothing about it running.</p>
+    </div>
+  </section>
+
+  <footer>
+    Built from the repo's own audits — COVERAGE.md, FIDELITY.md, TESTPLAN.md, README.md.
+    Regenerate with <code>tools/build_docs.py</code>. The original code, art and music remain
+    the property of Shady Games / DS Media Labs.
+  </footer>
+</main>
+</div>
+
+<script>
+// ---- data (regenerated by tools/build_docs.py) ----
+const DEFECTS=[
+{id:"D1",s:"fixed",t:"weapon table transposed",
+  d:"Weapon's constructor takes (…, effectiveRange, damage, …) and the body assigns in that order, so the semantics are fixed by use. The port had the fist doing 5× its real damage, the handgun 25×, the rifle 40×. Real values: fist 0.25, two-by-four 0.35, handgun 0.4, rifle 0.5. There is no cooldown field on Weapon at all — cadence comes from the animation clip lengths.",
+  c:"Weapon.cs:38 · WeaponFactory.cs:22-26 — fixed, plus tools/check_constants.py to stop it recurring"},
+ {id:"D2",s:"fixed",t:"kill award type-weighted",
+  d:"Patient +25, Orderly +50, Doctor +50. A flat 25 also mis-times both weapon drops, which gate on cumulative points at 400 and 1200.",
+  c:"ActorController.cs:354-377"},
+ {id:"D3",s:"fixed",t:"guns hit every enemy in range",
+  d:"Weapon.Attack fires one Physics.Raycast and damages at most one actor — the nearest. The port looped over every enemy in range, which with the rifle's 20-unit range is a screen-clearing piercing shot the original never had.",
+  c:"Weapon.Attack — now single nearest target, all weapons"},
+ {id:"D4",s:"fixed",t:"jumping actors are immune",
+  d:"Weapon.Attack skips ApplyDamage when the target IsJumping. Combined with D5 this is a real mechanic: the jump is an invulnerability frame you can spam.",
+  c:"Weapon.Attack"},
+ {id:"D5",s:"fixed",t:"original's jump has no vertical motion",
+  d:"ActorController.Update pins Y to 0 unconditionally, every frame. ShouldJump sets a flag and plays a clip — nothing else. The port had invented a ballistic arc (jump_speed 5.2, gravity −14.0), the single largest invention in the port. Now it is what the original has: a clip, a sound, and immunity while held.",
+  c:"ActorController.cs:234 · Update — will feel wrong to anyone who only played the port"},
+ {id:"D6",s:"fixed",t:"wrong acceleration curve",
+  d:"Both use Mathf.SmoothDamp in the original — a critically-damped spring that never quite arrives. The port used a linear ramp that reaches the target exactly and stops dead: different response, stopping distance and camera lag. SmoothDamp is fully specified, so this was the cheapest large fidelity win available.",
+  c:"ActorController.cs:473 · TargetCameraFollower.LateUpdate → smooth_damp in mathutil.h"},
+ {id:"D7",s:"open",t:"no collider data extracted",
+  d:"The extractor had no BoxCollider, MeshCollider or CharacterController reader, so the port substituted a scalar clamp on x derived from the camera's look-at bounds — which were never player bounds. BoxColliders are now extracted (recovering level 1's LeftBarrier); room MeshColliders still are not.",
+  c:"tools/collider_export.py — BoxColliders fixed, MeshCollider baking still open"},
+ {id:"D8",s:"kept",t:"level 5's second exit",
+  d:"Levels 2, 3 and 4 each carry a MainMenu trigger behind the spawn; Level 5 has two MainMenu exits, and LoadScene raises the ending flag on any departure from Level5. So walking left off the start rolls the ending. Faithful — the bug is in the 2009 game. If it were ever to be fixed, the level data already distinguishes the two: the forward exit is always the child of the elevator carrying ElevatorDoorOpener.",
+  c:"GameController.cs:271-274 — kept deliberately; the test premise was corrected instead"},
+ {id:"D9",s:"fixed",t:"enemies stream in",
+  d:"EnemyManager scales both spawn count and interval by progress along the level, spawns just outside the camera viewport alternating sides, honours levelProgression per level, and recycles from a pool of 6 per type. The port called spawn_enemies once at load and never again, producing pacing unrelated to the original's.",
+  c:"EnemyManager.Update · SpawnRandomEnemies"},
+ {id:"D10",s:"kept",t:"drop pickup and timeout",
+  d:"The original raycasts from the touch point onto the WeaponDrop collider. The 15-second weaponTimeOut despawn was unimplemented — drop.timer was incremented and never read, dead code that looked like the feature was there. Timeout now works; walking over the drop stands in for tapping, since most targets have no touchscreen.",
+  c:"WeaponDropManager.Update — timeout fixed, pickup a documented divergence"},
+ {id:"D11",s:"fixed",t:"corpses persist for the level",
+  d:"EnemyController.Update recycles a body 4.5 s after death once the 2 s fade is done, and recycles anything 15 units away. The test plan had recorded persistence as verified against the footage, which it cannot have been.",
+  c:"EnemyController.Update"},
+ {id:"D12",s:"fixed",t:"Try Again reloaded the level",
+  d:"The death screen's Try Again is not a level reload: it resets health, points and weapons and loads Level0. Relapsing costs the whole run.",
+  c:"GameController"},
+ {id:"D13",s:"fixed",t:"ElevatorDoorOpener missing",
+  d:"Both panels slide 1.9 apart over 2 s on Mathf.SmoothStep once the player is within openDistance (5) of leftDoor, closing again past it. One per level, always on the elevator at that level's forward exit.",
+  c:"ElevatorDoorOpener — fully specified, and cheap"},
+ {id:"D14",s:"kept",t:"`CameraFadeInOut` and `LoadingLevelController` \"missing\"",
+  d:"CameraFadeInOut is attached to no GameObject in any level or mainData and referenced by no script — nothing can ever call FadeIn. LoadingLevelController lives on an object that ships inactive, and both sites that would show it have empty bodies. Sixteen methods of apparent work that should not be done: the port having no transitions, and level changes snapping instantly, is correct.",
+  c:"MainMenuController · GameController.Awake — nothing to port"},
+ {id:"D15",s:"fixed",t:"Pause drawn but inert",
+  d:"Time.timeScale = 0, the pause card, Resume and Main Menu. The pause button only enters the screen; you leave via a button.",
+  c:"GameController.ShowPauseScreen"},
+ {id:"D16",s:"fixed",t:"movement modelled as a signed axis",
+  d:"ActorController keeps movingLeft, movingRight, wantsToMoveLeft and wantsToMoveRight, which encode behaviour a signed axis cannot: pressing right while holding left parks the input and leaves lookDirection alone, so you walk right while still facing left. That is IsMoonWalking, and the animation controller responds by running WalkLoop at −walkSpeed. The port summed the two keys to zero and stood still.",
+  c:"ActorController — looks like a refactor, is not"},
+ {id:"D17",s:"fixed",t:"camera rotation snapped to the target",
+  d:"Now slerped at targetDamping and capped at maxTargetDamping, so the camera turns at its own speed rather than tracking instantly.",
+  c:"TargetCameraFollower"}
+];
+const CLASSES=[
+ ["EnemyController","done","Full micro-state machine — WalkingTowards, SpottedPlayer, Advancing, Attacking, Retreating"],
+ ["LevelExitTrigger","done","Per-trigger nextSceneName; the level chain is only the fallback"],
+ ["IntroCinematic","done","Level0 camera flies the baked “Take 001” path; room0_door swings after the 14 s delay"],
+ ["RoomZeroAnimator","done","TV emission pulse and the cell-light flicker, driving light, wall colour and fixture together"],
+ ["ElevatorDoorOpener","done","Panels slide 1.9 apart over 2 s on SmoothStep"],
+ ["GameController","partial","HUD, will power, death screen, pause, scene chain — PlayerPrefs persistence still missing"],
+ ["ActorController","partial","Walk, turn damping, jump, attack, health, moonwalk — waypoints and attackTagFilter open"],
+ ["EminemAnimationController","partial","Layers with upper-body mixing and muzzle flashes — CrossFade blends still instant"],
+ ["EnemyManager","partial","Per-level frequencies, pooling, viewport-edge streaming, progress scaling"],
+ ["EnemyAnimationController","partial","Frame-sequence animation and death — spriteHeight approximated, no ReleaseSprite pooling"],
+ ["TargetCameraFollower","partial","Follows with per-level bounds, slerped turn"],
+ ["WeaponDropManager","partial","9mm at 400, M16 at 1200, one drop at a time, timeout"],
+ ["Weapon / WeaponFactory","partial","Range and damage per weapon, single-target raycast, IsJumping immunity"],
+ ["MainMenuController","partial","Title art, cross-fading plates, PLAY — extras screens absent"],
+ ["CameraFadeInOut","n/a","Dead code in the shipped build"],
+ ["LoadingLevelController","n/a","Dead code in the shipped build"],
+ ["Sprite / UISprite / SpriteManager / DebugLogger","n/a","Replaced by the port's own sprite and UI stack (73 methods)"]
+];
+const METHODS=[["Weapon / WeaponFactory", 2, "partial", "D1 D3 D4"], ["ActorController", 19, "partial", "D2 D5 D6"], ["EnemyManager", 5, "partial", "D9"], ["WeaponDropManager", 4, "partial", "D10"], ["TargetCameraFollower", 2, "partial", "D6"], ["LevelExitTrigger", 2, "done", "D8 (decision owed)"], ["GameController", 19, "partial", "D8"], ["EnemyController", 14, "done", "—"], ["EminemAnimationController", 10, "partial", "—"], ["EnemyAnimationController", 9, "partial", "—"], ["IntroCinematic", 6, "done", "—"], ["RoomZeroAnimator", 2, "done", "—"], ["MainMenuController", 8, "partial", "—"], ["ElevatorDoorOpener", 4, "missing", "—"], ["CameraFadeInOut", 8, "missing", "—"], ["LoadingLevelController", 8, "missing", "—"]];
+const PILL={fixed:["p-fixed","fixed"],kept:["p-kept","decided"],open:["p-open","open"],
+            done:["p-fixed","done"],partial:["p-kept","partial"],"n/a":["p-na","n/a"]};
+const pill=s=>{const[k,l]=PILL[s]||["p-na",s];return `<span class="pill ${k}">${l}</span>`};
+const esc=s=>s.replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+
+document.getElementById("classRows").innerHTML=CLASSES.map(([n,s,note])=>
+  `<tr><td>${esc(n)}</td><td>${pill(s)}</td><td style="font-family:var(--serif)">${esc(note)}</td></tr>`).join("");
+document.getElementById("methodRows").innerHTML=METHODS.map(([n,m,s,d])=>
+  `<tr><td>${esc(n)}</td><td class="num">${m}</td><td>${pill(s)}</td><td>${esc(d)}</td></tr>`).join("");
+
+const ledger=document.getElementById("ledger"), count=document.getElementById("count");
+let filter="all", query="";
+function render(){
+  const rows=DEFECTS.filter(d=>(filter==="all"||d.s===filter)&&
+    (d.id+" "+d.t+" "+d.d+" "+d.c).toLowerCase().includes(query));
+  ledger.innerHTML=rows.map(d=>`<details class="defect">
+      <summary><span class="id">${d.id}</span><span class="t">${esc(d.t)}</span>${pill(d.s)}</summary>
+      <div class="body"><p>${esc(d.d)}</p><span class="cite">${esc(d.c)}</span></div>
+    </details>`).join("")||
+    `<p class="cite" style="padding:8px 2px">No defects match that filter.</p>`;
+  count.textContent=`${rows.length} of ${DEFECTS.length}`;
+}
+document.querySelectorAll(".chip").forEach(b=>b.addEventListener("click",()=>{
+  filter=b.dataset.f;
+  document.querySelectorAll(".chip").forEach(o=>o.setAttribute("aria-pressed",String(o===b)));
+  render();
+}));
+document.getElementById("q").addEventListener("input",e=>{query=e.target.value.toLowerCase().trim();render()});
+render();
+
+// section rail highlight
+const links=[...document.querySelectorAll("nav a")];
+const byId=Object.fromEntries(links.map(a=>[a.getAttribute("href").slice(1),a]));
+// Printing a collapsed <details> loses its contents, so open them all for the
+// print/PDF pass and put them back afterwards.
+let wasOpen=[];
+addEventListener("beforeprint",()=>{
+  const all=[...document.querySelectorAll("details")];
+  wasOpen=all.map(d=>d.open);
+  all.forEach(d=>d.open=true);
+});
+addEventListener("afterprint",()=>{
+  document.querySelectorAll("details").forEach((d,i)=>d.open=wasOpen[i] ?? false);
+});
+
+const spy=new IntersectionObserver(entries=>{
+  entries.forEach(e=>{
+    if(!e.isIntersecting) return;
+    links.forEach(a=>a.removeAttribute("aria-current"));
+    const a=byId[e.target.id];
+    if(a) a.setAttribute("aria-current","true");
+  });
+},{rootMargin:"-10% 0px -80% 0px"});
+document.querySelectorAll("section[id]").forEach(s=>spy.observe(s));
+</script>
