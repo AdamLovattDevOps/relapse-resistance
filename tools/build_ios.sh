@@ -15,9 +15,9 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-TC=/home/deck/ios-toolchain
-SDK=$TC/sdks/iPhoneOS16.5.sdk
-SDL=/home/deck/android/SDL2-2.30.9
+TC=${IOS_TOOLCHAIN:-$HOME/ios-toolchain}
+SDK=${IOS_SDK:-$TC/sdks/iPhoneOS16.5.sdk}
+SDL=${SDL2_SRC:-$HOME/android/SDL2-2.30.9}
 TARGET=arm64-apple-ios13.0
 
 BUNDLE_ID=${BUNDLE_ID:-com.mussyg.relapseresistance}

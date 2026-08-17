@@ -62,9 +62,10 @@ AnimationClip, MonoScript, MonoBehaviour, GameObject and Transform.
 
 ## Toolchain
 
-.NET + ILSpy live in `~/.dotnet` (needs `DOTNET_ROOT=$HOME/.dotnet` and
-`$HOME/.dotnet:$HOME/.dotnet/tools` on PATH) — nothing was installed into the
-SteamOS root filesystem, so a system update won't wipe it.
+Decompilation needs the .NET SDK and ILSpy (`dotnet tool install -g
+ilspycmd`); any install location works — here they lived in `~/.dotnet`
+(with `DOTNET_ROOT=$HOME/.dotnet` and `$HOME/.dotnet:$HOME/.dotnet/tools`
+on PATH) so a SteamOS system update could not wipe them.
 
     ilspycmd -o src/AssemblyCSharp -p -r extracted/Payload/Relapse.app/Data \
         "extracted/Payload/Relapse.app/Data/Assembly - CSharp.dll"
@@ -171,10 +172,11 @@ Bot flags: `--bot`, `--pacifist`, `--backtrack`, `--log-audio`,
 ## iOS, built on Linux
 
 There is no Mac in this project and none is needed. `tools/build_ios.sh`
-cross-compiles with the dev distrobox's stock clang and lld - lld speaks Mach-O
-- against an iPhoneOS SDK sysroot in `~/ios-toolchain`, and signs with `ldid`.
-SDL2 is built statically from the same source tree the Android port uses, by
-`~/ios-toolchain/build-sdl2-ios.sh`.
+cross-compiles with stock clang and lld - lld speaks Mach-O - against an
+iPhoneOS SDK sysroot, and signs with `ldid`. Paths are overridable:
+`IOS_TOOLCHAIN` (default `~/ios-toolchain`), `IOS_SDK`, and `SDL2_SRC`
+pointing at an SDL2 source tree, which the toolchain's
+`build-sdl2-ios.sh` compiles statically.
 
 The renderer is the Android GLES 3.0 path unchanged; iOS keeps OpenGL ES
 working, deprecated, through iPadOS 18, and the build is loud about it - 53
@@ -190,7 +192,7 @@ Three things had to be dealt with that a Mac would have hidden:
   the build script. One global setting fails whichever way it is set.
 - **The `@available` builtins.** `__isPlatformVersionAtLeast` lives in Apple's
   compiler-rt, which Ubuntu's clang does not ship, and SDL's MFi joystick code
-  calls it. `~/ios-toolchain/compat/availability.c` supplies it, reading
+  calls it. The toolchain's `compat/availability.c` supplies it, reading
   `kern.osproductversion` exactly as the real one does.
 - **The launch screen.** An empty `UILaunchScreen` dict in Info.plist is what
   stops iOS running the app letterboxed in compatibility mode. The alternative
@@ -276,9 +278,17 @@ other three targets against the new figure.
 
 ## Build
 
-SteamOS has no libc headers or SDL2 headers, so builds happen in the Ubuntu
-24.04 distrobox (glibc 2.39, which runs fine on the host's 2.41):
+Any Linux with g++, make and libsdl2-dev builds it:
 
-    distrobox enter dev -- bash -lc 'cd ~/relapse-resistance/port && make'
+    cd port && make
 
-The binary then runs natively on the host - no container at runtime.
+The included `Dockerfile` gives the same result anywhere without installing
+anything on the host (SteamOS included, where the root filesystem has no
+compiler or headers):
+
+    docker build -t relapse-build .
+    docker run --rm -v "$PWD":/work relapse-build make -C port
+
+The binary then runs natively on the host - no container at runtime. This
+project was originally developed on SteamOS inside a distrobox; nothing
+depends on that setup.

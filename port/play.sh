@@ -8,7 +8,7 @@ shift 2>/dev/null
 
 if [ ! -x ./relapse ]; then
     echo "relapse binary not built. Build it with:"
-    echo "  distrobox enter dev -- bash -lc 'cd $(pwd) && make'"
+    echo "  make            # or: docker run --rm -v "$(pwd)/..":/work relapse-build make -C port"
     exit 1
 fi
 
