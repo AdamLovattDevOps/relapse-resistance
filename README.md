@@ -1,5 +1,11 @@
 # Relapse: Resistance — teardown
 
+> **Status: alpha / experimental.** The port plays start to finish and passes
+> its automated end-to-end suite, but it is a young reimplementation: known
+> gaps are listed under "Not yet", the fidelity audit in `FIDELITY.md` is
+> ongoing, and formats, flags and pak layouts may still change between
+> versions. Expect rough edges.
+
 Full extraction of the delisted 2009 Eminem iPhone game (`com.shadygames.Relapse`,
 DS Media Labs, Unity iPhone 1.0.2f4), from the archive.org upload `relapse-1.0.0`.
 
